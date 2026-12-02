@@ -23,8 +23,7 @@ pub const MAX_DEPTH: u32 = 512;
 /// `TAG_Compound`); both parts are returned.
 pub fn read_from<R: Read>(reader: &mut R) -> Result<(String, Value)> {
     let mut r = io_reader::Reader::new(reader);
-    let root = r.read_named_value(0)?;
-    Ok(root)
+    r.read_named_value()
 }
 
 /// Reads a root tag from raw bytes, auto-detecting gzip (magic `1f 8b`),
