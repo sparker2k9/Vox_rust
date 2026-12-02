@@ -13,6 +13,7 @@ async = ["dep:tokio"]
 
 [dependencies]
 mc-core.workspace = true
+mc-nbt.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, optional = true }

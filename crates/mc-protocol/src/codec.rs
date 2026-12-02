@@ -246,8 +246,9 @@ mod tests {
         assert_eq!(codec.next_frame().unwrap(), Some(big));
         assert_eq!(codec.next_frame().unwrap(), None);
 
-        // Envelope shape: small frame is [packet_len][0][payload].
-        assert_eq!(small_bytes[2], 0x00);
+        // Envelope shape: small frame is [packet_len][data_len=0][payload].
+        assert_eq!(small_bytes[1], 0x00);
+        assert_eq!(small_bytes[2], 0x01); // packet id
     }
 
     #[test]
@@ -285,9 +286,11 @@ mod tests {
         let mut codec = FrameCodec::new();
         codec.set_compression(4);
         let mut bytes = Vec::new();
-        varint::write_varint(&mut bytes, 10); // packet_len
+        // packet_len = 10 covers data_len varint (1 byte) + 9 bytes of
+        // data that is not valid zlib.
+        varint::write_varint(&mut bytes, 10);
         varint::write_varint(&mut bytes, 100); // claims 100 uncompressed bytes
-        bytes.extend_from_slice(&[0x78, 0x9c, 0x01]); // garbage zlib
+        bytes.extend_from_slice(&[0x78, 0x9c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
         codec.push_bytes(&bytes);
         assert!(codec.next_frame().is_err());
     }

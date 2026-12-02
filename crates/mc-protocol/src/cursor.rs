@@ -276,7 +276,8 @@ mod tests {
         w.f32(-0.5).f64(3.5).varint(-1).varlong(i64::MIN);
         w.string("héllo §a").bytes(&[9, 9, 9]);
 
-        let mut c = PacketCursor::new(&w.finish());
+        let payload = w.finish();
+        let mut c = PacketCursor::new(&payload);
         assert!(c.bool().unwrap());
         assert_eq!(c.i8().unwrap(), -5);
         assert_eq!(c.u16().unwrap(), 0xBEEF);

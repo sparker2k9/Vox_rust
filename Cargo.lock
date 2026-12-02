@@ -129,6 +129,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "mc-core",
+ "mc-nbt",
  "serde_json",
  "tokio",
 ]
