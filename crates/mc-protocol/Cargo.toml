@@ -5,7 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "Minecraft protocol framing, handshake/status state, and runtime version discovery"
 
+[features]
+default = []
+# Tokio-backed async framing wrappers (used by mc-server, mc-capture and
+# the capture bot). Sync framing stays available without tokio.
+async = ["dep:tokio"]
+
 [dependencies]
 mc-core.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, optional = true }

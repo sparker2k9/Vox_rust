@@ -2,9 +2,14 @@
 //! handshake/status states, the ping/pong exchange, and runtime discovery
 //! of the installed game's version name and protocol number.
 
+pub mod codec;
+pub mod cursor;
 pub mod error;
 pub mod framing;
 pub mod handshake;
 pub mod status;
 pub mod version;
 pub mod zip;
+
+#[cfg(feature = "async")]
+pub mod async_codec;

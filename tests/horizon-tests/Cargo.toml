@@ -6,14 +6,20 @@ license.workspace = true
 description = "Workspace test crate: fixtures, differential harnesses, integration tests"
 publish = false
 
-[dependencies]
+[[bin]]
+name = "capture-bot"
+path = "src/bin/capture_bot.rs"
 
-# Everything this crate does lives in its test targets, so all crates are
-# dev-dependencies: they never link into shipped binaries.
-[dev-dependencies]
+# Dependencies used by the capture-bot binary (a development tool that
+# walks a real vanilla server through login/config/play for captures).
+[dependencies]
 mc-core.workspace = true
 mc-nbt.workspace = true
-mc-protocol.workspace = true
-mc-server.workspace = true
+mc-protocol = { workspace = true, features = ["async"] }
 serde_json.workspace = true
 tokio.workspace = true
+
+# Test-only crates for the integration test targets.
+[dev-dependencies]
+mc-server.workspace = true
+

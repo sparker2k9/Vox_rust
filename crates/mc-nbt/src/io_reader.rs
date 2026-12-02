@@ -125,6 +125,16 @@ impl<'a, R: Read> Reader<'a, R> {
         Ok((name, value))
     }
 
+    /// Reads an unnamed root tag (network NBT): type byte, payload.
+    pub(crate) fn read_unnamed_value(&mut self, depth: u32) -> Result<Value> {
+        let raw = self.u8()?;
+        let tag = TagId::from_u8(raw)?;
+        if tag == TagId::End {
+            return Err(Error::UnexpectedTagId(raw));
+        }
+        self.payload(tag, depth)
+    }
+
     fn payload(&mut self, tag: TagId, depth: u32) -> Result<Value> {
         match tag {
             TagId::Byte => Ok(Value::Byte(self.i8()?)),

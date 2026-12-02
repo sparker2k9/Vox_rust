@@ -26,6 +26,19 @@ pub fn read_from<R: Read>(reader: &mut R) -> Result<(String, Value)> {
     r.read_named_value()
 }
 
+/// Reads a root tag without its name — the "network NBT" form used on
+/// the protocol wire since 1.20.2 (e.g. text components, chunk data).
+pub fn read_network_from<R: Read>(reader: &mut R) -> Result<Value> {
+    let mut r = io_reader::Reader::new(reader);
+    r.read_unnamed_value(0)
+}
+
+/// Reads a network-NBT root tag from raw bytes.
+pub fn from_network_bytes(bytes: &[u8]) -> Result<Value> {
+    let mut cursor = std::io::Cursor::new(bytes);
+    read_network_from(&mut cursor)
+}
+
 /// Reads a root tag from raw bytes, auto-detecting gzip (magic `1f 8b`),
 /// zlib (first byte `0x78`) or uncompressed data.
 pub fn from_bytes_auto(bytes: &[u8]) -> Result<(String, Value)> {
@@ -45,6 +58,12 @@ pub fn from_bytes_auto(bytes: &[u8]) -> Result<(String, Value)> {
 pub fn write_to<W: Write>(writer: &mut W, root_name: &str, root: &Value) -> Result<()> {
     let mut w = io_writer::Writer::new(writer);
     w.write_named_value(root_name, root)
+}
+
+/// Writes a root tag without a name (network NBT form).
+pub fn write_network_to<W: Write>(writer: &mut W, root: &Value) -> Result<()> {
+    let mut w = io_writer::Writer::new(writer);
+    w.write_unnamed_value(root)
 }
 
 /// Serializes a root tag to bytes, uncompressed.

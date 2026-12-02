@@ -64,6 +64,12 @@ impl<'a, W: Write> Writer<'a, W> {
         self.payload(value)
     }
 
+    /// Writes an unnamed root tag (network NBT form).
+    pub(crate) fn write_unnamed_value(&mut self, value: &Value) -> Result<()> {
+        self.u8(value.tag_id().to_u8())?;
+        self.payload(value)
+    }
+
     fn payload(&mut self, value: &Value) -> Result<()> {
         match value {
             Value::Byte(v) => self.i8(*v),

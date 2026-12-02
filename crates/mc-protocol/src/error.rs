@@ -26,6 +26,10 @@ pub enum Error {
     Version(String),
     /// A compressed zip entry could not be read from the client jar.
     Zip(String),
+    /// A packet exceeded the version's size caps.
+    PacketTooLarge { len: i32, max: i32 },
+    /// zlib decompression failed or produced the wrong amount of data.
+    Decompression(String),
 }
 
 impl fmt::Display for Error {
@@ -42,6 +46,10 @@ impl fmt::Display for Error {
             Error::Json(e) => write!(f, "json error: {e}"),
             Error::Version(why) => write!(f, "cannot discover version info: {why}"),
             Error::Zip(why) => write!(f, "zip error: {why}"),
+            Error::PacketTooLarge { len, max } => {
+                write!(f, "packet of {len} bytes exceeds maximum of {max}")
+            }
+            Error::Decompression(why) => write!(f, "decompression error: {why}"),
         }
     }
 }

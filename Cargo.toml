@@ -5,6 +5,7 @@ members = [
     "crates/mc-nbt",
     "crates/mc-protocol",
     "crates/mc-server",
+    "crates/mc-capture",
     "tests/horizon-tests",
 ]
 
