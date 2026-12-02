@@ -1,0 +1,18 @@
+[package]
+name = "mc-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tokio TCP server answering the vanilla server-list ping"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "horizon-server"
+path = "src/main.rs"
+
+[dependencies]
+mc-core.workspace = true
+mc-protocol.workspace = true
+tokio.workspace = true

@@ -1,0 +1,8 @@
+[package]
+name = "mc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Java-compatible primitives: java.util.Random clone, VarInt/VarLong, UUID helper"
+
+[dependencies]

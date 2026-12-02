@@ -1,0 +1,9 @@
+//! Minecraft protocol implementation for Horizon: packet framing,
+//! handshake/status states, the ping/pong exchange, and runtime discovery
+//! of the installed game's version name and protocol number.
+
+pub mod error;
+pub mod framing;
+pub mod handshake;
+pub mod status;
+pub mod version;

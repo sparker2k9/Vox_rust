@@ -1,0 +1,15 @@
+[package]
+name = "horizon-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Workspace test crate: fixtures, differential harnesses, integration tests"
+publish = false
+
+[dependencies]
+mc-core.workspace = true
+mc-nbt.workspace = true
+mc-protocol.workspace = true
+mc-server.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

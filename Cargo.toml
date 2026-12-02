@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mc-core",
+    "crates/mc-nbt",
+    "crates/mc-protocol",
+    "crates/mc-server",
+    "tests/horizon-tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# gzip/zlib for NBT and raw-deflate for reading version.json out of the
+# installed client jar. Pure-Rust backend (miniz_oxide), no C toolchain needed.
+flate2 = "1"
+# Parsing the launcher/embedded version JSON and building the status response.
+# `preserve_order` keeps the emitted status JSON byte-stable for fixtures.
+serde_json = { version = "1", features = ["preserve_order"] }
+# Async runtime for the TCP server, as requested for Milestone 1.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
+
+mc-core = { path = "crates/mc-core" }
+mc-nbt = { path = "crates/mc-nbt" }
+mc-protocol = { path = "crates/mc-protocol" }
+mc-server = { path = "crates/mc-server" }
+
+[profile.release]
+lto = "thin"

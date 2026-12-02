@@ -1,0 +1,9 @@
+[package]
+name = "mc-nbt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minecraft NBT reader/writer: all tag types, big-endian, gzip/zlib, modified UTF-8"
+
+[dependencies]
+flate2.workspace = true

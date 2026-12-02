@@ -1,0 +1,11 @@
+[package]
+name = "mc-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minecraft protocol framing, handshake/status state, and runtime version discovery"
+
+[dependencies]
+mc-core.workspace = true
+flate2.workspace = true
+serde_json.workspace = true
