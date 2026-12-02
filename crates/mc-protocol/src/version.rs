@@ -87,13 +87,39 @@ pub fn discover(minecraft_dir: &Path) -> Result<VersionInfo> {
     }
 
     let chosen = choose_version(&candidates);
-    let meta = &chosen.meta;
+    finish_discovery(&chosen.dir, &chosen.meta)
+}
 
+/// Strict discovery for the server startup path: only the exact vanilla
+/// version folder is accepted (`versions/<version_id>/<version_id>.json`
+/// plus the jar), with a clear error that says what is missing and where
+/// it looked. Fabric/modded profiles are never read.
+pub fn discover_strict(minecraft_dir: &Path, version_id: &str) -> Result<VersionInfo> {
+    let dir = minecraft_dir.join("versions").join(version_id);
+    let json_path = dir.join(format!("{version_id}.json"));
+    let jar_path = dir.join(format!("{version_id}.jar"));
+    if !json_path.is_file() || !jar_path.is_file() {
+        return Err(Error::Version(format!(
+            "vanilla version {version_id:?} not found: expected {} and {} (install the vanilla version in the launcher, or point --minecraft-dir at the right .minecraft)",
+            json_path.display(),
+            jar_path.display()
+        )));
+    }
+    let Some(meta) = load_meta(&dir) else {
+        return Err(Error::Version(format!(
+            "cannot parse {}",
+            json_path.display()
+        )));
+    };
+    finish_discovery(&dir, &meta)
+}
+
+fn finish_discovery(dir: &Path, meta: &VersionMeta) -> Result<VersionInfo> {
     // Protocol number: launcher JSON field if present, else the jar's
     // embedded version.json.
     let protocol = meta
         .protocol_from_launcher_json
-        .or_else(|| protocol_from_jar(&chosen.dir, &meta.id));
+        .or_else(|| protocol_from_jar(dir, &meta.id));
     let Some(protocol) = protocol else {
         return Err(Error::Version(format!(
             "no protocol version found for {} (neither the launcher JSON nor the client jar carried one)",
@@ -105,7 +131,7 @@ pub fn discover(minecraft_dir: &Path) -> Result<VersionInfo> {
         name: meta.id.clone(),
         protocol,
         release_time: meta.release_time.clone(),
-        source: chosen.dir.join(format!("{}.jar", meta.id)),
+        source: dir.join(format!("{}.jar", meta.id)),
     })
 }
 

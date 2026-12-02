@@ -93,7 +93,10 @@ impl FrameCodec {
             Err(varint::DecodeError::TooLarge) => return Err(Error::VarIntTooLong),
         };
         if packet_len < 0 {
-            return Err(Error::PacketTooLarge { len: packet_len, max: 0 });
+            return Err(Error::PacketTooLarge {
+                len: packet_len,
+                max: 0,
+            });
         }
         // The frame length cap is the same in both modes (2^21 - 1).
         if packet_len > MAX_PACKET_LEN {
@@ -111,7 +114,7 @@ impl FrameCodec {
             let mut cursor = prefix_len;
             let (data_len, data_len_size) = varint::decode_varint(&self.buffer[cursor..])?;
             cursor += data_len_size;
-            if data_len < 0 || data_len > MAX_DECOMPRESSED_PACKET {
+            if !(0..=MAX_DECOMPRESSED_PACKET).contains(&data_len) {
                 return Err(Error::PacketTooLarge {
                     len: data_len,
                     max: MAX_DECOMPRESSED_PACKET,

@@ -119,12 +119,7 @@ pub fn decode_disconnect_text(body: &[u8]) -> Option<String> {
     let mut cursor = PacketCursor::new(body);
     let json = cursor.string().ok()?;
     let value: serde_json::Value = serde_json::from_str(&json).ok()?;
-    Some(
-        value["text"]
-            .as_str()
-            .map(str::to_string)
-            .unwrap_or(json),
-    )
+    Some(value["text"].as_str().map(str::to_string).unwrap_or(json))
 }
 
 #[cfg(test)]

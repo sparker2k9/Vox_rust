@@ -1,0 +1,14 @@
+# Horizon server settings. CLI flags override these values.
+# Deliberately tiny TOML: `key = value` lines, # comments.
+
+port = 25565
+bind = "0.0.0.0"
+motd = "A Horizon server — vanilla parity in Rust"
+max-players = 20
+view-distance = 5        # 2..=32, sent in the play Login packet
+gamemode = 1             # 0 survival, 1 creative, 2 adventure, 3 spectator
+online-mode = false      # true is NOT implemented yet: logins are rejected
+compression-threshold = 256
+version-id = "26.3"      # vanilla version folder to verify at startup
+# minecraft-dir = "C:\\Users\\you\\AppData\\Roaming\\.minecraft"
+cache-dir = "cache/vanilla"

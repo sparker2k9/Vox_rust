@@ -5,7 +5,7 @@
 //! vanilla protocol's semantics (sign-extended LEB128, u16-length UTF-8
 //! strings, big-endian fixed widths).
 
-use std::io;
+use std::io::{self, Read};
 
 use mc_core::varint;
 
@@ -14,6 +14,14 @@ use mc_core::varint;
 pub struct PacketCursor<'a> {
     data: &'a [u8],
     pos: usize,
+}
+
+impl<'a> Read for PacketCursor<'a> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.remaining().min(buf.len());
+        buf[..n].copy_from_slice(self.take(n)?);
+        Ok(n)
+    }
 }
 
 impl<'a> PacketCursor<'a> {
@@ -114,7 +122,10 @@ impl<'a> PacketCursor<'a> {
                 return Ok(value as i32);
             }
         }
-        Err(io::Error::new(io::ErrorKind::InvalidData, "VarInt is too big"))
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "VarInt is too big",
+        ))
     }
 
     /// Reads a VarLong.
@@ -127,7 +138,10 @@ impl<'a> PacketCursor<'a> {
                 return Ok(value as i64);
             }
         }
-        Err(io::Error::new(io::ErrorKind::InvalidData, "VarLong is too big"))
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "VarLong is too big",
+        ))
     }
 
     /// Reads a length-prefixed UTF-8 string (VarInt length, u32 bytes).
@@ -288,7 +302,7 @@ mod tests {
         assert_eq!(c.varint().unwrap(), -1);
         assert_eq!(c.varlong().unwrap(), i64::MIN);
         assert_eq!(c.string().unwrap(), "héllo §a");
-        assert_eq!(c.bytes(3).unwrap(), &[9, 9, 9]);
+        assert_eq!(PacketCursor::bytes(&mut c, 3).unwrap(), &[9, 9, 9]);
         assert!(c.is_empty());
     }
 

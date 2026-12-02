@@ -168,7 +168,7 @@ pub mod keepalive {
 /// wire value is a network-NBT text component; a plain-text reason is a
 /// bare string tag).
 pub mod disconnect {
-    use mc_nbt::{Value as NbtValue};
+    use mc_nbt::Value as NbtValue;
 
     /// Encodes a plain-text reason as a network-NBT text component.
     pub fn encode_reason(reason: &str) -> Vec<u8> {
@@ -212,9 +212,7 @@ mod tests {
         };
         let encoded = packet.encode();
         let expected: Vec<u8> = [
-            &[
-                0x01, 0x09,
-            ][..],
+            &[0x01, 0x09][..],
             b"minecraft".as_slice(),
             &[0x04],
             b"core".as_slice(),
@@ -243,7 +241,9 @@ mod tests {
         w.varint(0);
         let payload = w.finish();
         assert_eq!(
-            KnownPacks::decode(PacketCursor::new(&payload)).unwrap().packs,
+            KnownPacks::decode(PacketCursor::new(&payload))
+                .unwrap()
+                .packs,
             Vec::new()
         );
     }
@@ -272,7 +272,10 @@ mod tests {
     #[test]
     fn disconnect_nbt_round_trip() {
         let body = disconnect::encode_reason("Horizon: closing");
-        assert_eq!(disconnect::decode_reason(&body).as_deref(), Some("Horizon: closing"));
+        assert_eq!(
+            disconnect::decode_reason(&body).as_deref(),
+            Some("Horizon: closing")
+        );
         // Wire shape: string tag with no name (0x08, len, text).
         assert_eq!(body[0], 0x08);
     }

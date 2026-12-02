@@ -21,6 +21,8 @@ flate2 = "1"
 # Parsing the launcher/embedded version JSON and building the status response.
 # `preserve_order` keeps the emitted status JSON byte-stable for fixtures.
 serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 # Async runtime for the TCP server, as requested for Milestone 1.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
 

@@ -32,7 +32,7 @@ pub struct PlayLogin {
     pub is_flat: bool,
     pub has_death_location: bool,
     pub death_dimension_name: Option<String>,
-    pub death_location: Option<(i64)>, // packed position
+    pub death_location: Option<i64>, // packed position
     pub portal_cooldown: i32,
     pub sea_level: i32,
     pub online_mode: bool,
@@ -170,6 +170,21 @@ impl PlayerPositionSync {
             .i32(self.flags);
         w.finish()
     }
+
+    pub fn decode(mut payload: PacketCursor<'_>) -> Result<PlayerPositionSync> {
+        Ok(PlayerPositionSync {
+            teleport_id: payload.varint().map_err(Error::from)?,
+            x: payload.f64().map_err(Error::from)?,
+            y: payload.f64().map_err(Error::from)?,
+            z: payload.f64().map_err(Error::from)?,
+            velocity_x: payload.f64().map_err(Error::from)?,
+            velocity_y: payload.f64().map_err(Error::from)?,
+            velocity_z: payload.f64().map_err(Error::from)?,
+            yaw: payload.f32().map_err(Error::from)?,
+            pitch: payload.f32().map_err(Error::from)?,
+            flags: payload.i32().map_err(Error::from)?,
+        })
+    }
 }
 
 /// Serverbound Confirm Teleportation — 26.3 echoes the resulting
@@ -209,7 +224,9 @@ pub struct PlayerAbilities {
 impl PlayerAbilities {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = PacketWriter::new();
-        w.u8(self.flags).f32(self.flying_speed).f32(self.field_of_view_modifier);
+        w.u8(self.flags)
+            .f32(self.flying_speed)
+            .f32(self.field_of_view_modifier);
         w.finish()
     }
 }

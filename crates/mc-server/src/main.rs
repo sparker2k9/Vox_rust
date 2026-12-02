@@ -1,15 +1,16 @@
-//! The `horizon-server` binary: CLI parsing, version discovery, and the
-//! server run loop until Ctrl-C.
+//! The `horizon-server` binary: settings resolution, strict version and
+//! cache verification, tracing setup, and the run loop until Ctrl-C.
 
-use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use mc_protocol::version::{discover, resolve_minecraft_dir};
-use mc_server::ServerConfig;
+use mc_protocol::version::{discover_strict, resolve_minecraft_dir};
+use mc_server::connection::ServerContext;
+use mc_server::{Settings, TomlFile, VanillaCache};
 
 const USAGE: &str = "\
-horizon-server — a from-scratch Minecraft: Java Edition server (Milestone 1: status ping)
+horizon-server — a from-scratch Minecraft: Java Edition server (Milestone 2: login, configuration, void world)
 
 Usage: horizon-server [options]
 
@@ -18,86 +19,82 @@ Options:
   --bind <ADDR>          Address to bind (default 0.0.0.0)
   --motd <TEXT>          Message of the day shown in the server list
   --max-players <N>      Reported maximum players (default 20)
-  --minecraft-dir <DIR>  Path to the .minecraft directory (overrides
-                         HORIZON_MINECRAFT_DIR and the platform default)
+  --view-distance <N>    Server view distance sent to clients (2-32, default 5)
+  --gamemode <N>         0 survival, 1 creative, 2 adventure, 3 spectator (default 1)
+  --online-mode <BOOL>   NOT IMPLEMENTED: when true, logins are rejected with a
+                         clear message (offline mode is the supported path)
+  --compression-threshold <N>  Login compression threshold (default 256)
+  --version-id <ID>      Vanilla version folder to verify (default 26.3)
+  --minecraft-dir <DIR>  Path to the .minecraft directory
+  --cache-dir <DIR>      Vanilla capture cache directory (default cache/vanilla)
   --help                 Show this help
 
-Version name and protocol number are read at runtime from the installed
-game; nothing about the game is bundled with this project.
+Version name and protocol number are verified at startup against the
+installed vanilla game (versions/<version-id>/), and the login/configuration/play
+data is replayed from the capture cache in --cache-dir. Nothing derived
+from the game is ever committed.
 ";
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("[horizon] fatal: {e}");
+            if !e.is_empty() {
+                eprintln!("[horizon] fatal: {e}");
+            }
             ExitCode::FAILURE
         }
     }
 }
 
 fn run() -> Result<(), String> {
-    let mut config = ServerConfig::default();
-    let mut minecraft_dir: Option<PathBuf> = None;
-
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        let mut value_for = |name: &str| -> Result<String, String> {
-            args.next()
-                .ok_or_else(|| format!("--{name} requires a value"))
-        };
-        match arg.as_str() {
-            "--help" | "-h" => {
-                print!("{USAGE}");
-                std::process::exit(0);
-            }
-            "--port" => {
-                let value = value_for("port")?;
-                config.port = value
-                    .parse()
-                    .map_err(|_| format!("invalid port: {value}"))?;
-            }
-            "--bind" => {
-                let value = value_for("bind")?;
-                config.bind_addr = value
-                    .parse::<IpAddr>()
-                    .map_err(|_| format!("invalid bind address: {value}"))?;
-            }
-            "--motd" => {
-                config.motd = value_for("motd")?;
-            }
-            "--max-players" => {
-                let value = value_for("max-players")?;
-                config.max_players = value
-                    .parse()
-                    .map_err(|_| format!("invalid max-players: {value}"))?;
-            }
-            "--minecraft-dir" => {
-                minecraft_dir = Some(PathBuf::from(value_for("minecraft-dir")?));
-            }
-            other => return Err(format!("unknown argument {other:?}\n\n{USAGE}")),
-        }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{USAGE}");
+        return Ok(());
     }
 
-    // Discover version facts from the installed game. Failure is not
-    // fatal: the server still pings, echoing the client's protocol.
-    let dir = resolve_minecraft_dir(minecraft_dir.as_deref());
-    match discover(&dir) {
-        Ok(info) => {
-            eprintln!(
-                "[horizon] version {} protocol {} (from {})",
-                info.name,
-                info.protocol,
-                info.source.display()
-            );
-            config.version = Some(info);
-        }
-        Err(e) => {
-            eprintln!(
-                "[horizon] warning: {e}; the server will echo the client's protocol number instead"
-            );
-        }
-    }
+    let mut settings = Settings::default();
+    let toml = TomlFile::load(PathBuf::from("server.toml").as_path())?;
+    settings.apply_toml(&toml)?;
+    settings.apply_args(&args)?;
+
+    // Logging: every state transition, unhandled packets with id+hex.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .init();
+
+    // Strict version verification: the vanilla version folder must exist
+    // and its jar must carry the expected protocol.
+    let minecraft_dir = resolve_minecraft_dir(settings.minecraft_dir.as_deref());
+    let version =
+        discover_strict(&minecraft_dir, &settings.version_id).map_err(|e| e.to_string())?;
+    tracing::info!(
+        name = %version.name,
+        protocol = version.protocol,
+        source = %version.source.display(),
+        "vanilla version verified"
+    );
+
+    // Runtime data from the user's own vanilla capture.
+    let cache = VanillaCache::load(&settings)?;
+    cache.verify_protocol(version.protocol)?;
+    tracing::info!(
+        config_packets = cache.config_replay.len(),
+        play_packets = cache.play_pre_position.len() + cache.play_post_position.len(),
+        compression_threshold = cache.compression_threshold,
+        "capture cache loaded"
+    );
+
+    let context = Arc::new(ServerContext {
+        settings: settings.clone(),
+        version: Some(version),
+        cache,
+    });
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -105,17 +102,17 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot build tokio runtime: {e}"))?;
 
     runtime.block_on(async move {
-        let port_display = config.port;
-        let server = mc_server::spawn(config)
+        let server = mc_server::spawn(context)
             .await
-            .map_err(|e| format!("cannot bind port {port_display}: {e}"))?;
-        eprintln!(
-            "[horizon] listening on {} — add it to the multiplayer list",
-            server.addr
+            .map_err(|e| format!("cannot bind {}:{}: {e}", settings.bind_addr, settings.port))?;
+        tracing::info!(
+            addr = %server.addr,
+            motd = %settings.motd,
+            "listening — add it to the multiplayer list"
         );
         match tokio::signal::ctrl_c().await {
-            Ok(()) => eprintln!("[horizon] shutting down"),
-            Err(e) => eprintln!("[horizon] ctrl_c unavailable: {e}; stopping"),
+            Ok(()) => tracing::info!("shutting down"),
+            Err(e) => tracing::warn!(error = %e, "ctrl_c unavailable; stopping"),
         }
         server.shutdown().await;
         Ok(())

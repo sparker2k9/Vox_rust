@@ -67,9 +67,9 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     codec: &FrameCodec,
     frame: &PacketFrame,
 ) -> io::Result<()> {
-    let bytes = codec.encode(frame).map_err(|e| {
-        io::Error::new(io::ErrorKind::InvalidData, e.to_string())
-    })?;
+    let bytes = codec
+        .encode(frame)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     writer.write_all(&bytes).await
 }
 
