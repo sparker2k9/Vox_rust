@@ -1,3 +1,10 @@
-/target
-Cargo.lock.bak
-*.tmp
+* text=auto eol=lf
+*.png binary
+*.jar binary
+# Windows PowerShell 5.1 requires CRLF for here-string parsing.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+# Derived-from-the-game runtime caches: never committed.
+/captures/
+/cache/

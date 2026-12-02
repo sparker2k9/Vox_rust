@@ -6,6 +6,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::md5;
+
 /// A 128-bit UUID (RFC 4122), stored as one big-endian `u128`.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Uuid(u128);
@@ -74,6 +76,23 @@ impl Uuid {
         u128::from_str_radix(&hex, 16)
             .map(Uuid)
             .map_err(|_| ParseUuidError)
+    }
+
+    /// Java's `UUID.nameUUIDFromBytes`: an MD5-based version-3 UUID
+    /// (IETF variant), exactly as the game derives offline-mode player
+    /// UUIDs.
+    pub fn name_uuid_from_bytes(data: &[u8]) -> Self {
+        let mut digest = md5::md5(data);
+        digest[6] = (digest[6] & 0x0f) | 0x30; // version 3
+        digest[8] = (digest[8] & 0x3f) | 0x80; // IETF variant
+        Uuid(u128::from_be_bytes(digest))
+    }
+
+    /// The offline-mode player UUID for a name: version-3 UUID over
+    /// `"OfflinePlayer:" + name` (UTF-8), matching the vanilla
+    /// `GameProfile` derivation exactly.
+    pub fn offline_player_uuid(name: &str) -> Self {
+        Self::name_uuid_from_bytes(format!("OfflinePlayer:{name}").as_bytes())
     }
 }
 
@@ -152,5 +171,23 @@ mod tests {
             Uuid::NIL.to_hyphenated_string(),
             "00000000-0000-0000-0000-000000000000"
         );
+    }
+
+    #[test]
+    fn offline_uuids_match_java_derivation() {
+        // Java: UUID.nameUUIDFromBytes("OfflinePlayer:Notch".getBytes(UTF_8))
+        // — the offline UUID the vanilla server assigns for offline joins.
+        // Cross-checked independently via an MD5 computation with the
+        // documented version-3 / IETF-variant bit fixups.
+        let notch = Uuid::offline_player_uuid("Notch");
+        assert_eq!(
+            notch.to_hyphenated_string(),
+            "b50ad385-829d-3141-a216-7e7d7539ba7f"
+        );
+        // Version/variant bits are always set for v3 UUIDs.
+        let any = Uuid::offline_player_uuid("zzz-unlikely-name");
+        let bytes = any.as_bytes();
+        assert_eq!(bytes[6] >> 4, 3);
+        assert_eq!(bytes[8] >> 6, 0b10);
     }
 }

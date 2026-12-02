@@ -10,6 +10,7 @@
 //! * [`uuid::Uuid`] — a minimal UUID type with canonical hyphenated
 //!   parsing/formatting as used by the protocol.
 
+pub mod md5;
 pub mod random;
 pub mod uuid;
 pub mod varint;
