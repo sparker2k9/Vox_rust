@@ -32,15 +32,25 @@ fn main() {
                 match rest[i].as_str() {
                     "--listen" => {
                         i += 1;
-                        listen = rest.get(i).cloned().unwrap_or_else(|| die("--listen needs a value"));
+                        listen = rest
+                            .get(i)
+                            .cloned()
+                            .unwrap_or_else(|| die("--listen needs a value"));
                     }
                     "--server" => {
                         i += 1;
-                        server = rest.get(i).cloned().unwrap_or_else(|| die("--server needs a value"));
+                        server = rest
+                            .get(i)
+                            .cloned()
+                            .unwrap_or_else(|| die("--server needs a value"));
                     }
                     "--out" => {
                         i += 1;
-                        out = PathBuf::from(rest.get(i).cloned().unwrap_or_else(|| die("--out needs a value")));
+                        out = PathBuf::from(
+                            rest.get(i)
+                                .cloned()
+                                .unwrap_or_else(|| die("--out needs a value")),
+                        );
                     }
                     "--label" => {
                         i += 1;
@@ -54,13 +64,19 @@ fn main() {
         }
         Some("summarize") => {
             let rest: Vec<String> = args.collect();
-            let file = rest.first().cloned().unwrap_or_else(|| die("summarize needs a capture file"));
+            let file = rest
+                .first()
+                .cloned()
+                .unwrap_or_else(|| die("summarize needs a capture file"));
             let ids_only = rest.iter().any(|a| a == "--ids-only");
             summarize::run(&PathBuf::from(file), ids_only);
         }
         Some("extract") => {
             let rest: Vec<String> = args.collect();
-            let file = rest.first().cloned().unwrap_or_else(|| die("extract needs a capture file"));
+            let file = rest
+                .first()
+                .cloned()
+                .unwrap_or_else(|| die("extract needs a capture file"));
             let out = rest
                 .iter()
                 .position(|a| a == "--out")
@@ -85,9 +101,9 @@ fn proxy(listen: String, server: String, out: PathBuf, label: String) {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    if let Err(e) = runtime.block_on(async move {
-        tap::run_proxy(&listen, &server, &out, &label).await
-    }) {
+    if let Err(e) =
+        runtime.block_on(async move { tap::run_proxy(&listen, &server, &out, &label).await })
+    {
         eprintln!("mc-capture: proxy failed: {e}");
         std::process::exit(1);
     }

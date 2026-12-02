@@ -130,8 +130,8 @@ pub fn run(path: &Path, out_dir: &Path) {
         let hex = v["hex"].as_str().unwrap_or("").to_string();
 
         match state {
-            State::Login => match id {
-                0x03 => {
+            State::Login => {
+                if id == 0x03 {
                     let bytes = hex_bytes(&hex);
                     let mut c = mc_protocol::cursor::PacketCursor::new(&bytes);
                     let _id = c.varint(); // skip packet id
@@ -139,13 +139,20 @@ pub fn run(path: &Path, out_dir: &Path) {
                         compression_threshold = Some(u32::try_from(threshold).unwrap_or(u32::MAX));
                     }
                 }
-                _ => {}
-            },
+            }
             State::Configuration => {
                 if id == 0x03 {
                     saw_finish_config = true;
                 }
-                if CONFIG_STATIC.contains(&id) && !saw_finish_config {
+                if id == 0x0F {
+                    // The server sends its own Select Known Packs at this
+                    // point and waits for the client's answer; record the
+                    // marker instead of the packet.
+                    config_replay.push(json!({
+                        "id": -1,
+                        "hex": "SELECT_KNOWN_PACKS",
+                    }));
+                } else if CONFIG_STATIC.contains(&id) && !saw_finish_config {
                     config_replay.push(json!({ "id": id, "hex": hex }));
                 }
             }

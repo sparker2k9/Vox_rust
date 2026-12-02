@@ -260,7 +260,9 @@ pub async fn run_proxy(
         } else {
             out.with_file_name(format!(
                 "{}-{connection_id}.jsonl",
-                out.file_stem().and_then(|s| s.to_str()).unwrap_or("capture")
+                out.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("capture")
             ))
         };
         eprintln!(
