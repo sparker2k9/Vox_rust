@@ -7,6 +7,10 @@ description = "Workspace test crate: fixtures, differential harnesses, integrati
 publish = false
 
 [dependencies]
+
+# Everything this crate does lives in its test targets, so all crates are
+# dev-dependencies: they never link into shipped binaries.
+[dev-dependencies]
 mc-core.workspace = true
 mc-nbt.workspace = true
 mc-protocol.workspace = true

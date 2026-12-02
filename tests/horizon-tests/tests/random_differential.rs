@@ -17,7 +17,11 @@ const HARNESS_SOURCE: &str = concat!(
 );
 
 fn find_tool(name: &str) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     let path_env = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_env) {
         let candidate = dir.join(&exe);
@@ -78,22 +82,46 @@ fn differential_against_real_java_when_available() {
         let mut rng = JavaRandom::new(seed);
 
         for expected in case["next_bits31"].as_array().unwrap() {
-            assert_eq!(rng.next_bits(31), expected.as_i64().unwrap() as i32, "next(31), seed {seed}");
+            assert_eq!(
+                rng.next_bits(31),
+                expected.as_i64().unwrap() as i32,
+                "next(31), seed {seed}"
+            );
         }
         for expected in case["next_bits16"].as_array().unwrap() {
-            assert_eq!(rng.next_bits(16), expected.as_i64().unwrap() as i32, "next(16), seed {seed}");
+            assert_eq!(
+                rng.next_bits(16),
+                expected.as_i64().unwrap() as i32,
+                "next(16), seed {seed}"
+            );
         }
         for expected in case["next_int"].as_array().unwrap() {
-            assert_eq!(rng.next_i32(), expected.as_i64().unwrap() as i32, "nextInt(), seed {seed}");
+            assert_eq!(
+                rng.next_i32(),
+                expected.as_i64().unwrap() as i32,
+                "nextInt(), seed {seed}"
+            );
         }
         for expected in case["next_int_bound_10"].as_array().unwrap() {
-            assert_eq!(rng.next_i32_bound(10), expected.as_i64().unwrap() as i32, "nextInt(10), seed {seed}");
+            assert_eq!(
+                rng.next_i32_bound(10),
+                expected.as_i64().unwrap() as i32,
+                "nextInt(10), seed {seed}"
+            );
         }
         for expected in case["next_int_bound_97"].as_array().unwrap() {
-            assert_eq!(rng.next_i32_bound(97), expected.as_i64().unwrap() as i32, "nextInt(97), seed {seed}");
+            assert_eq!(
+                rng.next_i32_bound(97),
+                expected.as_i64().unwrap() as i32,
+                "nextInt(97), seed {seed}"
+            );
         }
         for expected in case["next_long"].as_array().unwrap() {
-            assert_eq!(rng.next_i64(), expected.as_i64().unwrap(), "nextLong(), seed {seed}");
+            assert_eq!(
+                rng.next_i64(),
+                expected.as_i64().unwrap(),
+                "nextLong(), seed {seed}"
+            );
         }
         for num in case["next_double_num"].as_array().unwrap() {
             let num = num.as_i64().unwrap();

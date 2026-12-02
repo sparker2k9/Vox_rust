@@ -97,10 +97,20 @@ fn matches_independent_reference_fixtures() {
         let mut rng = JavaRandom::new(case.seed);
 
         for &expected in &case.next_bits31 {
-            assert_eq!(rng.next_bits(31), expected, "next_bits(31), seed {}", case.seed);
+            assert_eq!(
+                rng.next_bits(31),
+                expected,
+                "next_bits(31), seed {}",
+                case.seed
+            );
         }
         for &expected in &case.next_bits16 {
-            assert_eq!(rng.next_bits(16), expected, "next_bits(16), seed {}", case.seed);
+            assert_eq!(
+                rng.next_bits(16),
+                expected,
+                "next_bits(16), seed {}",
+                case.seed
+            );
         }
         for &expected in &case.next_int {
             assert_eq!(rng.next_i32(), expected, "nextInt(), seed {}", case.seed);

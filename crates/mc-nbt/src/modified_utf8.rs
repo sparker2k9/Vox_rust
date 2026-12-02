@@ -76,7 +76,9 @@ pub fn decode(bytes: &[u8]) -> Result<String> {
 }
 
 fn continuation<I: Iterator<Item = u8>>(iter: &mut I) -> Result<u8> {
-    let b = iter.next().ok_or(Error::InvalidModifiedUtf8("truncated sequence"))?;
+    let b = iter
+        .next()
+        .ok_or(Error::InvalidModifiedUtf8("truncated sequence"))?;
     if b & 0xC0 == 0x80 {
         Ok(b)
     } else {
@@ -147,7 +149,10 @@ mod tests {
     fn supplementary_chars_use_surrogate_pairs() {
         // U+1F600 (grinning face): surrogates D83D DE00, each 3-byte
         // encoded: ED A0 BD ED B8 80. Standard UTF-8 would use F0 9F 98 80.
-        assert_eq!(encode("\u{1F600}"), vec![0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]);
+        assert_eq!(
+            encode("\u{1F600}"),
+            vec![0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]
+        );
         assert_eq!(
             decode(&[0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]).unwrap(),
             "\u{1F600}"

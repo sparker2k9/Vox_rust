@@ -50,7 +50,8 @@ impl Uuid {
     /// Formats as the canonical lowercase hyphenated string
     /// (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
     pub fn to_hyphenated_string(self) -> String {
-        let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15] = self.as_bytes();
+        let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15] =
+            self.as_bytes();
         format!(
             "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
             b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15
@@ -118,7 +119,10 @@ mod tests {
 
         let simple: Uuid = "069a79f444e94726a5befca90e38aaf5".parse().unwrap();
         assert_eq!(simple.to_hyphenated_string(), NOTCH);
-        assert_eq!(simple.to_simple_string(), "069a79f444e94726a5befca90e38aaf5");
+        assert_eq!(
+            simple.to_simple_string(),
+            "069a79f444e94726a5befca90e38aaf5"
+        );
     }
 
     #[test]
@@ -140,7 +144,13 @@ mod tests {
         assert_eq!(Uuid::from_bytes(bytes), uuid);
         // u128 round trip: 0x069a79f4... as an integer.
         assert_eq!(uuid.as_u128() >> 120, 0x06);
-        assert_eq!(Uuid::from_u128(0).to_hyphenated_string(), Uuid::NIL.to_hyphenated_string());
-        assert_eq!(Uuid::NIL.to_hyphenated_string(), "00000000-0000-0000-0000-000000000000");
+        assert_eq!(
+            Uuid::from_u128(0).to_hyphenated_string(),
+            Uuid::NIL.to_hyphenated_string()
+        );
+        assert_eq!(
+            Uuid::NIL.to_hyphenated_string(),
+            "00000000-0000-0000-0000-000000000000"
+        );
     }
 }

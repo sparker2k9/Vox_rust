@@ -10,9 +10,11 @@ use mc_nbt::{from_bytes_auto, Compound, Error, TagId, Value};
 /// written out byte by byte per the format definition.
 const SIMPLE: &[u8] = &[
     0x0A, 0x00, 0x04, b't', b'e', b's', b't', // TAG_Compound, name "test"
-    0x01, 0x00, 0x09, b'b', b'y', b't', b'e', b'_', b't', b'e', b's', b't', 0x71, // byte_test = 113
+    0x01, 0x00, 0x09, b'b', b'y', b't', b'e', b'_', b't', b'e', b's', b't',
+    0x71, // byte_test = 113
     0x08, 0x00, 0x0B, b's', b't', b'r', b'i', b'n', b'g', b'_', b't', b'e', b's', b't', 0x00, 0x0B,
-    b'H', b'e', b'l', b'l', b'o', b' ', b'w', b'o', b'r', b'l', b'd', // string_test = "Hello world"
+    b'H', b'e', b'l', b'l', b'o', b' ', b'w', b'o', b'r', b'l',
+    b'd', // string_test = "Hello world"
     0x00, // compound end
 ];
 
@@ -98,10 +100,13 @@ fn every_tag_type_round_trips() {
     compound.insert("double", Value::Double(3.5));
     compound.insert("byte_array", Value::ByteArray(vec![0, -1, 127]));
     compound.insert("string", Value::String("§a✨\0".to_string()));
-    compound.insert("list", Value::List {
-        tag: TagId::Int,
-        values: vec![Value::Int(1), Value::Int(2)],
-    });
+    compound.insert(
+        "list",
+        Value::List {
+            tag: TagId::Int,
+            values: vec![Value::Int(1), Value::Int(2)],
+        },
+    );
     compound.insert("nested", Value::Compound(inner));
     compound.insert("int_array", Value::IntArray(vec![i32::MAX, 0, -1]));
     compound.insert("long_array", Value::LongArray(vec![i64::MAX, -1]));
@@ -141,7 +146,10 @@ fn rejects_bad_data() {
         Err(Error::UnexpectedTagId(13))
     ));
     // Root TAG_End.
-    assert!(matches!(from_bytes_auto(&[0]), Err(Error::UnexpectedTagId(0))));
+    assert!(matches!(
+        from_bytes_auto(&[0]),
+        Err(Error::UnexpectedTagId(0))
+    ));
     // Negative byte-array length.
     let negative_len = &[
         0x0A, 0x00, 0x00, //
@@ -168,14 +176,15 @@ fn deep_nesting_is_rejected() {
         for _ in 0..nested {
             bytes.extend_from_slice(&[0x0A, 0x00, 0x00]);
         }
-        for _ in 0..=nested {
-            bytes.push(0x00);
-        }
+        bytes.extend(std::iter::repeat_n(0x00, nested as usize + 1));
         bytes
     };
 
     let too_deep = build(mc_nbt::MAX_DEPTH);
-    assert!(matches!(from_bytes_auto(&too_deep), Err(Error::DepthExceeded)));
+    assert!(matches!(
+        from_bytes_auto(&too_deep),
+        Err(Error::DepthExceeded)
+    ));
 
     let max_valid = build(mc_nbt::MAX_DEPTH - 1);
     assert!(from_bytes_auto(&max_valid).is_ok());

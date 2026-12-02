@@ -8,7 +8,7 @@
 use std::io::Write;
 
 use crate::modified_utf8;
-use crate::{Result, TagId, Value};
+use crate::{Result, Value};
 
 pub(crate) struct Writer<'a, W: Write> {
     inner: &'a mut W,
@@ -70,8 +70,14 @@ impl<'a, W: Write> Writer<'a, W> {
             Value::Short(v) => self.i16(*v),
             Value::Int(v) => self.i32(*v),
             Value::Long(v) => self.i64(*v),
-            Value::Float(v) => self.inner.write_all(&v.to_bits().to_be_bytes()).map_err(Into::into),
-            Value::Double(v) => self.inner.write_all(&v.to_bits().to_be_bytes()).map_err(Into::into),
+            Value::Float(v) => self
+                .inner
+                .write_all(&v.to_bits().to_be_bytes())
+                .map_err(Into::into),
+            Value::Double(v) => self
+                .inner
+                .write_all(&v.to_bits().to_be_bytes())
+                .map_err(Into::into),
             Value::ByteArray(bytes) => {
                 self.i32(bytes.len() as i32)?;
                 // `i8` reinterprets as the same bytes.

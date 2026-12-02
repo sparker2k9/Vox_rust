@@ -81,26 +81,26 @@ impl<'a, R: Read> Reader<'a, R> {
 
     fn int_array(&mut self) -> Result<Vec<i32>> {
         let len = self.length()?;
-        let mut out = Vec::new();
         let mut raw = Vec::new();
         self.read_chunked_bytes(len * 4, &mut raw)?;
-        for chunk in raw.chunks_exact(4) {
-            out.push(i32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-        }
-        Ok(out)
+        Ok(raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| i32::from_be_bytes(*c))
+            .collect())
     }
 
     fn long_array(&mut self) -> Result<Vec<i64>> {
         let len = self.length()?;
-        let mut out = Vec::new();
         let mut raw = Vec::new();
         self.read_chunked_bytes(len * 8, &mut raw)?;
-        for chunk in raw.chunks_exact(8) {
-            out.push(i64::from_be_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]));
-        }
-        Ok(out)
+        Ok(raw
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| i64::from_be_bytes(*c))
+            .collect())
     }
 
     fn length(&mut self) -> Result<usize> {
@@ -157,7 +157,10 @@ impl<'a, R: Read> Reader<'a, R> {
         for _ in 0..len {
             values.push(self.payload(elem_tag, child_depth)?);
         }
-        Ok(Value::List { tag: elem_tag, values })
+        Ok(Value::List {
+            tag: elem_tag,
+            values,
+        })
     }
 
     fn compound(&mut self, depth: u32) -> Result<Value> {

@@ -61,7 +61,9 @@ pub struct Compound {
 impl Compound {
     /// Creates an empty compound.
     pub fn new() -> Self {
-        Compound { entries: Vec::new() }
+        Compound {
+            entries: Vec::new(),
+        }
     }
 
     /// Builds a compound from `(name, value)` pairs in order.
@@ -124,10 +126,7 @@ pub enum Value {
     Double(f64),
     ByteArray(Vec<i8>),
     String(String),
-    List {
-        tag: TagId,
-        values: Vec<Value>,
-    },
+    List { tag: TagId, values: Vec<Value> },
     Compound(Compound),
     IntArray(Vec<i32>),
     LongArray(Vec<i64>),

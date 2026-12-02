@@ -104,11 +104,7 @@ impl JavaRandom {
             loop {
                 let bits = self.next_bits(31);
                 let val = bits % bound;
-                if bits
-                    .wrapping_sub(val)
-                    .wrapping_add(bound.wrapping_sub(1))
-                    < 0
-                {
+                if bits.wrapping_sub(val).wrapping_add(bound.wrapping_sub(1)) < 0 {
                     continue;
                 }
                 return val;
@@ -281,7 +277,8 @@ mod tests {
             // Only small bounds can be expected to cover every bucket in
             // 10k samples; for large bounds staying in range is the check.
             let coverage = bound <= 100;
-            let mut seen = vec![false; coverage.then(|| bound as usize).unwrap_or(0)];
+            let seen_len = if coverage { bound as usize } else { 0 };
+            let mut seen = vec![false; seen_len];
             for _ in 0..10_000 {
                 let v = rng.next_i32_bound(bound);
                 assert!((0..bound).contains(&v), "nextInt({bound}) produced {v}");
