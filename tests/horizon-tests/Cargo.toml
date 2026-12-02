@@ -10,16 +10,15 @@ publish = false
 name = "capture-bot"
 path = "src/bin/capture_bot.rs"
 
-# Dependencies used by the capture-bot binary (a development tool that
-# walks a real vanilla server through login/config/play for captures).
+# Dependencies used by the capture-bot binary, the shared test-client
+# library, and the integration test targets.
 [dependencies]
 mc-core.workspace = true
 mc-nbt.workspace = true
 mc-protocol = { workspace = true, features = ["async"] }
+mc-server.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-
-# Test-only crates for the integration test targets.
-[dev-dependencies]
-mc-server.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 

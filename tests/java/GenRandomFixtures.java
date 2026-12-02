@@ -40,6 +40,10 @@ public class GenRandomFixtures {
         long draw();
     }
 
+    private interface DoubleDrawer {
+        double draw();
+    }
+
     public static void main(String[] args) {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
@@ -52,15 +56,15 @@ public class GenRandomFixtures {
             sb.append("    \"seed\": ").append(SEEDS[i]).append(",\n");
             sb.append("    \"next_bits31\": ").append(json(() -> r.nextBits(31), 6)).append(",\n");
             sb.append("    \"next_bits16\": ").append(json(() -> r.nextBits(16), 4)).append(",\n");
-            sb.append("    \"next_int\": ").append(json(r::nextInt, 8)).append(",\n");
-            sb.append("    \"next_int_bound_10\": ").append(json(() -> r.nextInt(10), 8)).append(",\n");
-            sb.append("    \"next_int_bound_97\": ").append(json(() -> r.nextInt(97), 4)).append(",\n");
+            sb.append("    \"next_int\": ").append(json(() -> (long) r.nextInt(), 8)).append(",\n");
+            sb.append("    \"next_int_bound_10\": ").append(json(() -> (long) r.nextInt(10), 8)).append(",\n");
+            sb.append("    \"next_int_bound_97\": ").append(json(() -> (long) r.nextInt(97), 4)).append(",\n");
             sb.append("    \"next_long\": ").append(json(r::nextLong, 4)).append(",\n");
             sb.append("    \"next_double_num\": ")
               .append(json(() -> (long) (r.nextDouble() * (double) (1L << 53)), 4)).append(",\n");
             sb.append("    \"next_float_num\": ")
               .append(json(() -> (long) (r.nextFloat() * (float) (1 << 24)), 3)).append(",\n");
-            sb.append("    \"next_gaussian\": ").append(decimalsJson(r::nextGaussian, 4)).append("\n");
+            sb.append("    \"next_gaussian\": ").append(decimalsJson(() -> r.nextGaussian(), 4)).append("\n");
             sb.append("  }");
             if (i + 1 < SEEDS.length) {
                 sb.append(",");
@@ -83,7 +87,7 @@ public class GenRandomFixtures {
         return sb.append("]").toString();
     }
 
-    private static String decimalsJson(LongDrawer drawer, int count) {
+    private static String decimalsJson(DoubleDrawer drawer, int count) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < count; i++) {
             if (i > 0) {

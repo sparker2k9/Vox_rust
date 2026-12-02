@@ -98,11 +98,19 @@ async fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--server" => server_addr = args.next().unwrap_or_else(|| die("--server needs a value")),
+            "--server" => {
+                server_addr = args.next().unwrap_or_else(|| die("--server needs a value"))
+            }
             "--name" => name = args.next().unwrap_or_else(|| die("--name needs a value")),
-            "--address" => address = args.next().unwrap_or_else(|| die("--address needs a value")),
+            "--address" => {
+                address = args
+                    .next()
+                    .unwrap_or_else(|| die("--address needs a value"))
+            }
             "--duration-secs" => {
-                let v = args.next().unwrap_or_else(|| die("--duration-secs needs a value"));
+                let v = args
+                    .next()
+                    .unwrap_or_else(|| die("--duration-secs needs a value"));
                 duration = Duration::from_secs(v.parse().unwrap_or_else(|_| die("bad duration")));
             }
             other => die(&format!("unknown arg {other:?}")),
@@ -126,7 +134,13 @@ async fn main() {
     let mut start = mc_protocol::cursor::PacketWriter::new();
     start.string(&name);
     start.bytes(&Uuid::offline_player_uuid(&name).as_bytes());
-    send(&mut write_half, &bot.codec, ids::LOGIN_START, &start.finish()).await;
+    send(
+        &mut write_half,
+        &bot.codec,
+        ids::LOGIN_START,
+        &start.finish(),
+    )
+    .await;
 
     let deadline = Instant::now() + duration;
     let mut tick_end_interval = tokio::time::interval(Duration::from_millis(50));
@@ -186,10 +200,22 @@ async fn main() {
                 let mut w = mc_protocol::cursor::PacketWriter::new();
                 w.varint(0);
                 eprintln!("capture-bot: select known packs -> replying empty list");
-                send(&mut write_half, &bot.codec, ids::CONFIG_KNOWN_PACKS, &w.finish()).await;
+                send(
+                    &mut write_half,
+                    &bot.codec,
+                    ids::CONFIG_KNOWN_PACKS,
+                    &w.finish(),
+                )
+                .await;
             }
             (State::Configuration, ids::CONFIG_KEEP_ALIVE) => {
-                send(&mut write_half, &bot.codec, ids::CONFIG_KEEP_ALIVE_REPLY, &frame.body).await;
+                send(
+                    &mut write_half,
+                    &bot.codec,
+                    ids::CONFIG_KEEP_ALIVE_REPLY,
+                    &frame.body,
+                )
+                .await;
             }
             (State::Configuration, ids::CONFIG_PING) => {
                 send(&mut write_half, &bot.codec, ids::CONFIG_PONG, &frame.body).await;
@@ -209,7 +235,13 @@ async fn main() {
             }
             (State::Configuration, ids::CONFIG_PLUGIN_MESSAGE) => {}
             (State::Play, ids::PLAY_KEEP_ALIVE) => {
-                send(&mut write_half, &bot.codec, ids::PLAY_KEEP_ALIVE_REPLY, &frame.body).await;
+                send(
+                    &mut write_half,
+                    &bot.codec,
+                    ids::PLAY_KEEP_ALIVE_REPLY,
+                    &frame.body,
+                )
+                .await;
             }
             (State::Play, ids::PLAY_POSITION_SYNC) => {
                 // Teleport ID VarInt, X/Y/Z + velocity f64, yaw/pitch f32,
@@ -247,13 +279,25 @@ async fn main() {
                     .f64(fz)
                     .f32(fyaw)
                     .f32(fpitch);
-                send(&mut write_half, &bot.codec, ids::PLAY_TELEPORT_CONFIRM, &w.finish()).await;
+                send(
+                    &mut write_half,
+                    &bot.codec,
+                    ids::PLAY_TELEPORT_CONFIRM,
+                    &w.finish(),
+                )
+                .await;
 
                 // The vanilla client follows up with Set Player Position
                 // and Rotation (flags: onGround, horizontal collision).
                 let mut pr = mc_protocol::cursor::PacketWriter::new();
                 pr.f64(fx).f64(fy).f64(fz).f32(fyaw).f32(fpitch).u8(0x01);
-                send(&mut write_half, &bot.codec, ids::PLAY_SET_POSITION_ROT, &pr.finish()).await;
+                send(
+                    &mut write_half,
+                    &bot.codec,
+                    ids::PLAY_SET_POSITION_ROT,
+                    &pr.finish(),
+                )
+                .await;
 
                 if !player_loaded_sent {
                     player_loaded_sent = true;
