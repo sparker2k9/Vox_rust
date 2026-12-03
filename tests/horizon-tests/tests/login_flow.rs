@@ -88,6 +88,60 @@ async fn login_and_configure(client: &mut TestClient, name: &str, view_distance:
     play_login
 }
 
+/// Parses a `level_chunk_with_light` body and asserts it is consumed
+/// exactly — no missing or trailing bytes. The trailing-byte case is the
+/// exact bug that crashed the real client (`1 bytes extra` in
+/// `ClientboundLevelChunkWithLightPacket`), so this guards the light
+/// encoding shape end to end.
+fn assert_chunk_packet_consumed(body: &[u8]) {
+    let mut p = PacketCursor::new(body);
+    let _cx = p.i32().expect("chunk x");
+    let _cz = p.i32().expect("chunk z");
+    let heightmaps = p.varint().expect("heightmap count");
+    for _ in 0..heightmaps {
+        let _kind = p.varint().expect("heightmap kind");
+        let longs = p.varint().expect("heightmap length") as usize;
+        for _ in 0..longs {
+            let _ = p.u64().expect("heightmap long");
+        }
+    }
+    let data_len = p.varint().expect("data length") as usize;
+    p.bytes(data_len).expect("chunk data");
+    let block_entities = p.varint().expect("block entity count");
+    for _ in 0..block_entities {
+        let _ = p.varint().expect("packed xz");
+        let _ = p.varint().expect("block entity type");
+        let n = p.varint().expect("block entity nbt length") as usize;
+        p.bytes(n).expect("block entity nbt");
+    }
+
+    // Light: 4 BitSets (VarInt byte length + raw bits), then two arrays.
+    let mut masks = Vec::new();
+    for _ in 0..4 {
+        let n = p.varint().expect("mask length") as usize;
+        let raw = p.bytes(n).expect("mask bytes");
+        masks.push(
+            (0..n * 8)
+                .filter(|i| raw[i / 8] >> (i % 8) & 1 == 1)
+                .collect::<Vec<_>>(),
+        );
+    }
+    for mask_index in [0usize, 1] {
+        let count = p.varint().expect("light array count") as usize;
+        assert_eq!(
+            count,
+            masks[mask_index].len(),
+            "one array per set bit in the update mask"
+        );
+        for _ in 0..count {
+            let n = p.varint().expect("light array length") as usize;
+            assert_eq!(n, 2048, "light arrays are 4096 nibbles");
+            p.bytes(n).expect("light array");
+        }
+    }
+    assert_eq!(p.remaining(), 0, "no trailing bytes after light data");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn full_login_to_spawn_with_keep_alive() {
     let server = mc_server::spawn(test_context(777, 3, None))
@@ -153,13 +207,19 @@ async fn full_login_to_spawn_with_keep_alive() {
     // Keep-alive arrives on the short test interval; the reply is
     // validated by the server. The initial chunk burst (batch framing,
     // level chunks, default spawn) is interleaved, so drain until the
-    // keep-alive.
+    // keep-alive, validating every chunk packet boundary on the way.
+    let mut chunks_seen = 0u32;
     let keep_alive = loop {
         let frame = client.read_frame().await.expect("packet");
         if frame.id == pid::KEEP_ALIVE {
             break frame;
         }
+        if frame.id == pid::LEVEL_CHUNK_WITH_LIGHT {
+            assert_chunk_packet_consumed(&frame.body);
+            chunks_seen += 1;
+        }
     };
+    assert!(chunks_seen > 0, "the spawn burst includes chunk packets");
     client
         .send(pid::KEEP_ALIVE_REPLY, &keep_alive.body)
         .await

@@ -41,13 +41,6 @@ pub struct ServerContext {
     pub interaction: mc_world::tracking::Interaction,
 }
 
-impl ServerContext {
-    /// The captured light bytes for a chunk, if the capture covers it.
-    pub fn light_template(&self, cx: i32, cz: i32) -> Option<Vec<u8>> {
-        self.cache.light_template(cx, cz)
-    }
-}
-
 /// Entry point after TCP accept.
 pub async fn handle_connection(
     socket: tokio::net::TcpStream,
@@ -781,8 +774,7 @@ async fn play_flow(session: &mut Session) {
         if i % 8 == 0 && session.send(pid::CHUNK_BATCH_START, &[]).await.is_err() {
             return;
         }
-        let light = session.ctx.light_template(*cx, *cz);
-        send_world_chunk(session, *cx, *cz, light.as_deref()).await;
+        send_world_chunk(session, *cx, *cz).await;
         if ((i + 1) % 8 == 0 || i + 1 == batch.len())
             && session.send(pid::CHUNK_BATCH_FINISHED, &[]).await.is_err()
         {
@@ -804,7 +796,7 @@ async fn play_flow(session: &mut Session) {
     steady_state(session).await;
 }
 
-async fn send_world_chunk(session: &mut Session, cx: i32, cz: i32, light: Option<&[u8]>) {
+async fn send_world_chunk(session: &mut Session, cx: i32, cz: i32) {
     let Ok(chunk) = session.ctx.world.chunk(cx, cz) else {
         return;
     };
@@ -819,8 +811,7 @@ async fn send_world_chunk(session: &mut Session, cx: i32, cz: i32, light: Option
         .registry
         .state_for("minecraft:lava", &[])
         .unwrap_or(-1);
-    let packet =
-        mc_world::tracking::assemble_chunk_packet(&chunk, light, total_states, &[water, lava]);
+    let packet = mc_world::tracking::assemble_chunk_packet(&chunk, total_states, &[water, lava]);
     let _ = session
         .send(pid::LEVEL_CHUNK_WITH_LIGHT, &packet.body)
         .await;
@@ -910,8 +901,7 @@ async fn steady_state(session: &mut Session) {
                                     }
                                     if !to_send.is_empty() {
                                         for (scx, scz) in &to_send {
-                                            let light = session.ctx.light_template(*scx, *scz);
-                                            send_world_chunk(session, *scx, *scz, light.as_deref()).await;
+                                            send_world_chunk(session, *scx, *scz).await;
                                         }
                                         tracing::debug!(peer = %session.peer, sent = to_send.len(), forgotten = to_forget.len(), "chunk streaming update");
                                     }

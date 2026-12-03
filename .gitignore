@@ -10,3 +10,5 @@
 /captures/
 /cache/
 /reference/
+# Server runtime world output (level.dat + region files).
+/world/

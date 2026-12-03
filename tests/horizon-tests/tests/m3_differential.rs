@@ -151,3 +151,161 @@ fn data_registry_matches_captured_palette_ids() {
     assert_eq!(registry.biome_id("minecraft:plains"), Some(41));
     assert_eq!(registry.biome_id("minecraft:the_void"), Some(59));
 }
+
+/// Decodes a 26.3 light payload into per-voxel 0–15 values for both
+/// layers, applying the section-mask semantics from
+/// `ClientPacketListener.readSectionList`.
+fn decode_light_voxels(light: &[u8], sections: usize) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let rv = |buf: &[u8], pos: &mut usize| -> usize {
+        let mut result = 0usize;
+        let mut shift = 0;
+        loop {
+            let b = buf[*pos];
+            *pos += 1;
+            result |= ((b & 0x7f) as usize) << shift;
+            if b & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        result
+    };
+
+    let mut pos = 0usize;
+    let mut masks = Vec::new();
+    for _ in 0..4 {
+        let n = rv(light, &mut pos);
+        let raw = &light[pos..pos + n];
+        pos += n;
+        masks.push(
+            (0..n * 8)
+                .filter(|i| raw[i / 8] >> (i % 8) & 1 == 1)
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    let mut layers = Vec::new();
+    for (mask_index, default) in [(0usize, 15u8), (1, 0)] {
+        let mut decoded: Vec<Option<Vec<u8>>> = vec![None; sections];
+        let mut arrays = Vec::new();
+        for _ in 0..rv(light, &mut pos) {
+            let n = rv(light, &mut pos);
+            arrays.push(light[pos..pos + n].to_vec());
+            pos += n;
+        }
+        for (i, &section) in masks[mask_index].iter().enumerate() {
+            decoded[section] = Some(arrays[i].clone());
+        }
+        for &section in &masks[mask_index + 2] {
+            decoded[section] = Some(vec![0u8; 2048]);
+        }
+        layers.push(
+            decoded
+                .into_iter()
+                .map(|layer| match layer {
+                    Some(bytes) => (0..4096)
+                        .map(|i| {
+                            let byte = bytes[i / 2];
+                            if i.is_multiple_of(2) {
+                                byte & 15
+                            } else {
+                                byte >> 4
+                            }
+                        })
+                        .collect(),
+                    None => vec![default; 4096],
+                })
+                .collect::<Vec<Vec<u8>>>(),
+        );
+    }
+    assert_eq!(pos, light.len(), "light payload fully consumed");
+    (layers.remove(0), layers.remove(0))
+}
+
+/// Splits a captured `level_chunk_with_light` body into its light payload.
+fn capture_light_payload(body: &[u8]) -> &[u8] {
+    let mut p = mc_protocol::cursor::PacketCursor::new(body);
+    let _id = p.varint().unwrap();
+    let _cx = p.i32().unwrap();
+    let _cz = p.i32().unwrap();
+    let hm = p.varint().unwrap();
+    for _ in 0..hm {
+        let _ty = p.varint().unwrap();
+        let longs = p.varint().unwrap() as usize;
+        for _ in 0..longs {
+            let _ = p.u64().unwrap();
+        }
+    }
+    let data_len = p.varint().unwrap() as usize;
+    p.bytes(data_len).unwrap();
+    let be = p.varint().unwrap();
+    for _ in 0..be {
+        let _ = p.varint().unwrap();
+        let _ = p.varint().unwrap();
+        let n = p.varint().unwrap() as usize;
+        p.bytes(n).unwrap();
+    }
+    &body[body.len() - p.remaining()..]
+}
+
+#[test]
+fn light_encoding_matches_vanilla_semantically() {
+    let Some(capture) = repo_path("captures/vanilla-flat-chunks.jsonl") else {
+        eprintln!("skipping: no flat-world capture in captures/");
+        return;
+    };
+    let Some(reports) = repo_path("cache/data-generator/reports") else {
+        eprintln!("skipping: no data-generator reports in cache/");
+        return;
+    };
+    let registry = DataRegistry::load(&reports).expect("reports load");
+    let blocks = mc_world::generator::GeneratorBlocks::resolve(&registry).expect("blocks");
+
+    // The captured world is the classic flat preset in chunk (0,0).
+    let mut chunk = mc_world::chunk::Chunk::empty(0, 0, blocks.air, blocks.biome_plains, 64);
+    let bottom = &mut chunk.sections[0];
+    for y in 0..16usize {
+        let state = match y {
+            0 => blocks.bedrock,
+            1 | 2 => blocks.dirt,
+            3 => blocks.grass_block,
+            _ => blocks.air,
+        };
+        for i in 0..256 {
+            bottom.states.set(y * 256 + i, state);
+        }
+    }
+    chunk.recompute_all_surfaces();
+    let ours = mc_world::light::encode_light(&chunk);
+
+    let raw = std::fs::read_to_string(&capture).expect("capture");
+    let mut hex = String::new();
+    for line in raw.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap_or(serde_json::Value::Null);
+        if v["state"].as_str() == Some("play") && v["id"].as_i64() == Some(0x2E) {
+            hex = v["hex"].as_str().unwrap_or_default().to_string();
+            break;
+        }
+    }
+    let body: Vec<u8> = (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
+    let vanilla = capture_light_payload(&body);
+
+    let sections = mc_world::light::LIGHT_SECTION_COUNT;
+    let (vsky, vblock) = decode_light_voxels(vanilla, sections);
+    let (osky, oblock) = decode_light_voxels(&ours, sections);
+    assert_eq!(osky, vsky, "sky light matches vanilla voxel-for-voxel");
+    assert_eq!(
+        oblock, vblock,
+        "block light matches vanilla voxel-for-voxel"
+    );
+}
+
+#[test]
+fn void_chunk_light_is_six_zero_bytes() {
+    // Vanilla's void capture sends exactly 6 zero bytes; the old 7-byte
+    // placeholder crashed the client with "1 bytes extra".
+    let chunk = mc_world::chunk::Chunk::empty(0, 0, 0, 59, 64);
+    assert_eq!(mc_world::light::encode_light(&chunk), vec![0u8; 6]);
+}

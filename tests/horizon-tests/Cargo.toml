@@ -18,6 +18,22 @@ path = "src/bin/dump_chunk.rs"
 name = "parse_chunk"
 path = "src/bin/parse_chunk.rs"
 
+[[bin]]
+name = "light_parse"
+path = "src/bin/light_parse.rs"
+
+[[bin]]
+name = "light_survey"
+path = "src/bin/light_survey.rs"
+
+[[bin]]
+name = "light_layers"
+path = "src/bin/light_layers.rs"
+
+[[bin]]
+name = "light_diff"
+path = "src/bin/light_diff.rs"
+
 # Dependencies used by the capture-bot and dump/parse binaries, the shared
 # test-client library, and the integration test targets.
 [dependencies]

@@ -81,21 +81,44 @@ server replays.
 
 ## Light data
 
-The full 26.3 light layout is **not** reverse-engineered yet. Without a
-captured per-chunk template the server sends the canonical "no light"
-form:
+Fully decoded from the 26.3 client jar
+(`ClientboundLightUpdatePacketData.STREAM_CODEC`) and verified against
+`captures/vanilla-flat-chunks.jsonl` and
+`captures/vanilla-26.3-login-to-spawn.jsonl`:
 
 ```
-[trust edges: 0][sky mask: 0][block mask: 0]
-[empty sky mask][empty block mask]
-[sky array count: 0][block array count: 0]
+skyYMask, blockYMask, emptySkyYMask, emptyBlockYMask : BitSet
+    BitSet = VarInt byte length + little-endian bits (trailing zero bytes trimmed)
+skyUpdates, blockUpdates : VarInt count + (VarInt 2048 + 2048 bytes) each
 ```
 
-i.e. the 7 bytes `00 00 00 00 00 00 00` — no edge trust, all four masks
-empty, no light arrays. The client then applies its own default lighting.
-For reference the captured flat-world chunk ships a full `0xff` sky-light
-array; that template is used verbatim when available
-(`VanillaCache::light_template`).
+There is **no trust-edges byte** in 26.3. The old 7-byte
+`00 00 00 00 00 00 00` form is wrong — it desynchronises the packet and
+the client disconnects with `... 1 bytes extra`.
+
+Per-section semantics (`ClientPacketListener.readSectionList`), with
+section indices relative to `min_light_section` = lowest world section − 1
+(i.e. 26 light sections for the overworld):
+
+* bit set in `skyYMask`/`blockYMask` → consume one 2048-byte array;
+* bit set in `emptySkyYMask`/`emptyBlockYMask` → reset that layer to all
+  zero;
+* bit in none → keep the light-engine default (sky 15, block 0).
+
+So an all-air chunk is exactly six zero bytes, and a fully-lit chunk needs
+no arrays at all. `mc_world::light::encode_light` derives sky light from
+the chunk's surface heights (lit above the column's highest non-air block,
+empty columns fully lit) and emits block light as zero:
+
+* all-dark sections → `emptySkyYMask`;
+* mixed sections → `skyYMask` + one 2048-byte array;
+* all-lit sections → omitted (implicit 15).
+
+This is byte-identical to vanilla for the captured neighbour chunks and
+semantically identical (0 differing voxels across all 26 sections) for
+every captured chunk, including the first one where vanilla sends an
+explicit all-zero array instead of using the empty mask — vanilla's
+choice there depends on its internal lighting cache, not on the protocol.
 
 ## Reference / capture facts
 
@@ -109,8 +132,9 @@ array; that template is used verbatim when available
 
 ## Intentional differences (M3)
 
-1. **Light is a placeholder** (see above) unless a captured template
-   exists. Blocks render but are lit by the client's default scheme.
+1. **Light is computed from surface heights**, not simulated: sky light is
+   15 above the highest non-air block and 0 below, block light is 0. Real
+   light propagation (torches, caves, skylight attenuation) is future work.
 2. **Heightmaps are sent empty** (vanilla sends 3). The client recomputes
    them from the section data.
 3. **Block entities are sent empty**; no chests/signs/spawners yet.

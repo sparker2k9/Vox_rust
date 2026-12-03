@@ -11,33 +11,23 @@ pub struct ChunkPacket {
 }
 
 /// Assembles the chunk packet: [cx Int][cz Int][heightmaps: 0 entries]
-/// [Data: varint len + bytes][Block Entities: 0][Light: template bytes].
+/// [Data: varint len + bytes][Block Entities: 0][Light data].
 ///
 /// The heightmaps are intentionally empty: the 26.3 client computes them
 /// from the chunk data (capture-verified — the vanilla server sends an
-/// empty array too). The light bytes are the per-chunk captured template;
-/// see docs/m3-chunk-format.md.
-pub fn assemble_chunk_packet(
-    chunk: &Chunk,
-    light_template: Option<&[u8]>,
-    total_states: usize,
-    fluid_ids: &[i32],
-) -> ChunkPacket {
+/// empty array too). The light is derived from the chunk's surface
+/// heights; see [`crate::light::encode_light`].
+pub fn assemble_chunk_packet(chunk: &Chunk, total_states: usize, fluid_ids: &[i32]) -> ChunkPacket {
     let data = network::encode_chunk_data(chunk, total_states, fluid_ids);
-    let light_len = light_template.map_or(0, |l| l.len());
-    let mut body = Vec::with_capacity(data.len() + light_len + 16);
+    let light = crate::light::encode_light(chunk);
+    let mut body = Vec::with_capacity(data.len() + light.len() + 16);
     body.extend_from_slice(&chunk.x.to_be_bytes());
     body.extend_from_slice(&chunk.z.to_be_bytes());
     varint::write_varint(&mut body, 0); // heightmaps: empty array
     varint::write_varint(&mut body, data.len() as i32);
     body.extend_from_slice(&data);
     varint::write_varint(&mut body, 0); // block entities: empty
-    match light_template {
-        Some(light) => body.extend_from_slice(light),
-        // No captured template: trust edges 0, all masks empty, no
-        // arrays — the client then applies its default lighting.
-        None => body.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0]),
-    }
+    body.extend_from_slice(&light);
     ChunkPacket { body }
 }
 

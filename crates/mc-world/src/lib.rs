@@ -10,6 +10,7 @@ pub mod chunk;
 pub mod error;
 pub mod generator;
 pub mod level;
+pub mod light;
 pub mod network;
 pub mod paletted;
 pub mod tracking;
