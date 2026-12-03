@@ -1,0 +1,13 @@
+[package]
+name = "mc-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "World foundation: chunks, paletted containers, network chunk codec, Anvil regions, level data, generators"
+
+[dependencies]
+mc-core.workspace = true
+mc-nbt.workspace = true
+mc-data.workspace = true
+flate2.workspace = true
+serde_json.workspace = true

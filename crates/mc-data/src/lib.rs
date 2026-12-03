@@ -19,6 +19,16 @@ use std::path::Path;
 
 use serde_json::Value;
 
+/// Biome protocol ids from the vanilla 26.3 Registry Data.
+///
+/// The data-generator reports do *not* include a `minecraft:worldgen/biome`
+/// registry, so the ids cannot be derived from `registries.json`. These are
+/// the positional protocol ids the vanilla 26.3 server sends in its Registry
+/// Data packet, verified by decoding the captured exchange (protocol 777).
+/// Only the biomes used by the built-in generators are listed; adding more is
+/// purely additive.
+pub const VANILLA_BIOMES: &[(&str, i32)] = &[("minecraft:plains", 41), ("minecraft:the_void", 59)];
+
 /// One block state in the global palette.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StateEntry {
@@ -59,9 +69,68 @@ pub struct DataRegistry {
     items_by_name: HashMap<String, i32>,
     /// Names of every item that places a block (item name == block name).
     block_items: Vec<String>,
+    /// Biome registry ids (`minecraft:worldgen/biome`).
+    biomes_by_name: HashMap<String, i32>,
 }
 
 impl DataRegistry {
+    /// Creates a minimal valid registry with just air and stone, for
+    /// tests and fallback paths where the data-generator reports are
+    /// unavailable.
+    pub fn minimal() -> DataRegistry {
+        let states = vec![
+            StateEntry {
+                block: "minecraft:air".to_string(),
+                properties: None,
+            },
+            StateEntry {
+                block: "minecraft:stone".to_string(),
+                properties: None,
+            },
+        ];
+        let mut state_lookup = HashMap::new();
+        state_lookup.insert(lookup_key("minecraft:air", None), 0);
+        state_lookup.insert(lookup_key("minecraft:stone", None), 1);
+        let blocks = HashMap::from([
+            (
+                "minecraft:air".to_string(),
+                BlockEntry {
+                    name: "minecraft:air".to_string(),
+                    registry_id: 0,
+                    default_state: 0,
+                    state_range: (0, 0),
+                    property_values: vec![],
+                },
+            ),
+            (
+                "minecraft:stone".to_string(),
+                BlockEntry {
+                    name: "minecraft:stone".to_string(),
+                    registry_id: 1,
+                    default_state: 1,
+                    state_range: (1, 1),
+                    property_values: vec![],
+                },
+            ),
+        ]);
+        DataRegistry {
+            states,
+            blocks,
+            state_lookup,
+            blocks_by_registry_id: HashMap::from([
+                (0, "minecraft:air".to_string()),
+                (1, "minecraft:stone".to_string()),
+            ]),
+            items_by_id: HashMap::new(),
+            items_by_name: HashMap::new(),
+            block_items: vec![],
+            biomes_by_name: VANILLA_BIOMES
+                .iter()
+                .map(|(name, id)| ((*name).to_string(), *id))
+                .collect(),
+        }
+    }
+
     /// Loads the palette and registries from a data-generator reports
     /// directory (containing `blocks.json` and `registries.json`).
     pub fn load(reports_dir: &Path) -> Result<DataRegistry, String> {
@@ -70,14 +139,20 @@ impl DataRegistry {
         let blocks_json: Value = parse_json(&blocks_path)?;
         let registries_json: Value = parse_json(&registries_path)?;
 
-        let block_registry = registries_json
-            .get("minecraft:block")
-            .ok_or_else(|| format!("{}: missing minecraft:block registry", registries_path.display()))?;
+        let block_registry = registries_json.get("minecraft:block").ok_or_else(|| {
+            format!(
+                "{}: missing minecraft:block registry",
+                registries_path.display()
+            )
+        })?;
         let block_registry_ids = registry_ids(block_registry)?;
 
-        let item_registry = registries_json
-            .get("minecraft:item")
-            .ok_or_else(|| format!("{}: missing minecraft:item registry", registries_path.display()))?;
+        let item_registry = registries_json.get("minecraft:item").ok_or_else(|| {
+            format!(
+                "{}: missing minecraft:item registry",
+                registries_path.display()
+            )
+        })?;
         let item_registry_ids = registry_ids(item_registry)?;
 
         let Some(block_map) = blocks_json.as_object() else {
@@ -101,9 +176,10 @@ impl DataRegistry {
         let mut max_state_id: i32 = -1;
 
         for (name, block_json) in block_map {
-            let registry_id = block_registry_ids.get(name).copied().ok_or_else(|| {
-                format!("block {name} is missing from the block registry report")
-            })?;
+            let registry_id = block_registry_ids
+                .get(name)
+                .copied()
+                .ok_or_else(|| format!("block {name} is missing from the block registry report"))?;
             let states = block_json
                 .get("states")
                 .and_then(Value::as_array)
@@ -195,7 +271,9 @@ impl DataRegistry {
             HashMap::with_capacity(raw_blocks.len());
 
         for raw in raw_states {
-            let block_entry = raw_blocks.get(&raw.block_name).expect("block recorded above");
+            let block_entry = raw_blocks
+                .get(&raw.block_name)
+                .expect("block recorded above");
             // Register the block entry on first sight (blocks appear in
             // id order in practice, but handle any order).
             let entry = blocks.entry(raw.block_name.clone()).or_insert_with(|| {
@@ -233,7 +311,8 @@ impl DataRegistry {
 
         // Items.
         let mut items_by_id: HashMap<i32, String> = HashMap::with_capacity(item_registry_ids.len());
-        let mut items_by_name: HashMap<String, i32> = HashMap::with_capacity(item_registry_ids.len());
+        let mut items_by_name: HashMap<String, i32> =
+            HashMap::with_capacity(item_registry_ids.len());
         for (name, id) in &item_registry_ids {
             items_by_name.insert(name.clone(), *id);
             items_by_id.insert(*id, name.clone());
@@ -244,6 +323,21 @@ impl DataRegistry {
             .cloned()
             .collect();
 
+        // Biomes. The 26.3 reports carry no `minecraft:worldgen/biome`
+        // registry (biome ids are assigned positionally in the Registry
+        // Data packet instead), so fall back to the capture-verified ids
+        // used by the built-in generators.
+        let mut biomes_by_name = registries_json
+            .get("minecraft:worldgen/biome")
+            .and_then(|r| registry_ids(r).ok())
+            .unwrap_or_default();
+        if biomes_by_name.is_empty() {
+            biomes_by_name = VANILLA_BIOMES
+                .iter()
+                .map(|(name, id)| ((*name).to_string(), *id))
+                .collect();
+        }
+
         let registry = DataRegistry {
             states,
             blocks,
@@ -252,9 +346,15 @@ impl DataRegistry {
             items_by_id,
             items_by_name,
             block_items,
+            biomes_by_name,
         };
         registry.validate()?;
         Ok(registry)
+    }
+
+    /// Biome registry id by name.
+    pub fn biome_id(&self, biome: &str) -> Option<i32> {
+        self.biomes_by_name.get(biome).copied()
     }
 
     /// Sanity checks: state ids are contiguous from 0 and air is id 0.
@@ -269,22 +369,45 @@ impl DataRegistry {
     }
 
     /// State id for a block with the given properties (order-insensitive).
-    /// Unspecified properties select their default values.
+    /// Unspecified properties select their default values; with no
+    /// properties at all the block's default state is returned.
     pub fn state_for(&self, block: &str, properties: &[(&str, &str)]) -> Option<i32> {
         let entry = self.blocks.get(block)?;
-        let mut resolved: Vec<(String, String)> = Vec::with_capacity(properties.len());
-        for (prop, values) in &entry.property_values {
+        if properties.is_empty() {
+            return Some(entry.default_state);
+        }
+        // The default state's properties fill in unspecified values.
+        let default_props = self
+            .states
+            .get(entry.default_state as usize)
+            .and_then(|s| s.properties.clone())
+            .unwrap_or_default();
+        let mut resolved: Vec<(String, String)> = Vec::with_capacity(default_props.len());
+        for (prop, default_value) in &default_props {
             let wanted = properties
                 .iter()
                 .find(|(p, _)| *p == prop.as_str())
                 .map(|(_, v)| v.to_string())
-                .unwrap_or_else(|| values.first().cloned().unwrap_or_default());
+                .unwrap_or_else(|| default_value.clone());
             resolved.push((prop.clone(), wanted));
         }
         resolved.sort();
-        self.state_lookup
+        if let Some(id) = self
+            .state_lookup
             .get(&lookup_key(block, Some(&resolved)))
             .copied()
+        {
+            return Some(id);
+        }
+        if properties.len() == default_props.len()
+            && properties
+                .iter()
+                .all(|(p, v)| default_props.iter().any(|(dp, dv)| dp == p && dv == v))
+        {
+            Some(entry.default_state)
+        } else {
+            None
+        }
     }
 
     /// Block name and sorted properties for a global state id. Properties
@@ -306,6 +429,11 @@ impl DataRegistry {
     /// Block registry id by name.
     pub fn block_registry_id(&self, block: &str) -> Option<i32> {
         self.blocks.get(block).map(|b| b.registry_id)
+    }
+
+    /// Block name by registry id.
+    pub fn block_name_by_registry_id(&self, id: i32) -> Option<&str> {
+        self.blocks_by_registry_id.get(&id).map(String::as_str)
     }
 
     /// Item registry id by name.
@@ -364,7 +492,7 @@ fn registry_ids(registry: &Value) -> Result<HashMap<String, i32>, String> {
     let entries = registry
         .get("entries")
         .and_then(Value::as_object)
-        .ok_or_else(|| "registry report without entries")?;
+        .ok_or("registry report without entries")?;
     let mut out = HashMap::with_capacity(entries.len());
     for (name, entry) in entries {
         let id = entry
@@ -421,8 +549,10 @@ mod tests {
         // Every state id round-trips through name+properties → id.
         for (id, _) in reg.states.iter().enumerate() {
             let (name, props) = reg.state_info(id as i32).unwrap();
-            let props_ref: Vec<(&str, &str)> =
-                props.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let props_ref: Vec<(&str, &str)> = props
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
             let back = reg.state_for(name, &props_ref).expect("round trip");
             assert_eq!(back, id as i32, "state {id} did not round-trip");
         }
