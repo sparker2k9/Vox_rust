@@ -56,21 +56,18 @@ pub async fn spawn(context: Arc<ServerContext>) -> std::io::Result<RunningServer
     let mut addrs = vec![v4_addr];
     let dual_stack = context.settings.bind_addr == IpAddr::from([0, 0, 0, 0]);
     if dual_stack {
-        match tokio::net::TcpListener::bind(SocketAddr::new(
+        if let Ok(v6) = tokio::net::TcpListener::bind(SocketAddr::new(
             IpAddr::from(Ipv6Addr::UNSPECIFIED),
             port,
         ))
         .await
         {
-            Ok(v6) => {
-                addrs.push(v6.local_addr()?);
-                listeners.push(v6);
-                tracing::info!(addr = %addrs.last().unwrap(), "also listening on IPv6");
-            }
-            // No IPv6 support (or the port is taken by the dual-stack
-            // mapping): the IPv4 listener alone is fine.
-            Err(_) => {}
+            addrs.push(v6.local_addr()?);
+            listeners.push(v6);
+            tracing::info!(addr = %addrs.last().unwrap(), "also listening on IPv6");
         }
+        // No IPv6 support (or the port is taken by the dual-stack
+        // mapping): the IPv4 listener alone is fine.
     }
 
     let (shutdown_tx, _) = watch::channel(false);
