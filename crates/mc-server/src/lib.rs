@@ -6,6 +6,7 @@
 pub mod connection;
 pub mod settings;
 pub mod vanilla_cache;
+pub mod world_host;
 
 pub use settings::{Settings, TomlFile, DEFAULT_PORT};
 pub use vanilla_cache::VanillaCache;

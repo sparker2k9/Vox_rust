@@ -100,4 +100,19 @@ pub mod play {
     pub const PLAYER_LOADED: i32 = 0x2C;
     /// Serverbound Pong.
     pub const PONG: i32 = 0x2D;
+    /// Serverbound Player Action (dig).
+    pub const PLAYER_ACTION: i32 = 0x29;
+    /// Serverbound Use Item On (block placement).
+    pub const USE_ITEM_ON: i32 = 0x42;
+    /// Serverbound Set Held Item (clientbound 0x6B is the separate
+    /// Set Held Slot).
+    pub const SET_HELD_ITEM_SB: i32 = 0x36;
+    /// Serverbound Set Creative Mode Slot.
+    pub const SET_CREATIVE_SLOT: i32 = 0x39;
+    /// Clientbound Forget Level Chunk.
+    pub const FORGET_CHUNK: i32 = 0x26;
+    /// Clientbound Block Update.
+    pub const BLOCK_UPDATE: i32 = 0x08;
+    /// Clientbound Acknowledge Block Change.
+    pub const BLOCK_CHANGED_ACK: i32 = 0x04;
 }

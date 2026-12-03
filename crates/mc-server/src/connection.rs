@@ -15,11 +15,11 @@ use tokio::time::{timeout, Instant};
 
 use mc_core::uuid::Uuid;
 use mc_protocol::async_codec::{send_frame, AsyncFrameReader};
-use mc_protocol::cursor::PacketCursor;
+use mc_protocol::cursor::{PacketCursor, PacketWriter};
 use mc_protocol::framing::PacketFrame;
 use mc_protocol::handshake::{Handshake, NextState};
 use mc_protocol::ids::{configuration as cid, login as lid, play as pid};
-use mc_protocol::play::{ConfirmTeleportation, PlayLogin, PlayerPositionSync};
+use mc_protocol::play::{ConfirmTeleportation, PlayLogin};
 use mc_protocol::version::VersionInfo;
 
 use crate::settings::Settings;
@@ -36,6 +36,16 @@ pub struct ServerContext {
     pub settings: Settings,
     pub version: Option<VersionInfo>,
     pub cache: VanillaCache,
+    pub world: mc_world::World,
+    pub registry: Arc<mc_data::DataRegistry>,
+    pub interaction: mc_world::tracking::Interaction,
+}
+
+impl ServerContext {
+    /// The captured light bytes for a chunk, if the capture covers it.
+    pub fn light_template(&self, cx: i32, cz: i32) -> Option<Vec<u8>> {
+        self.cache.light_template(cx, cz)
+    }
 }
 
 /// Entry point after TCP accept.
@@ -47,13 +57,14 @@ pub async fn handle_connection(
     let (read_half, write_half) = socket.into_split();
     let mut session = Session {
         peer,
-        ctx,
+        ctx: Arc::clone(&ctx),
         reader: AsyncFrameReader::new(read_half),
         write_half,
         player_name: String::new(),
         player_uuid: Uuid::NIL,
         client_view_distance: None,
         logged_tick_end: false,
+        held_item: std::sync::Mutex::new("minecraft:grass_block".to_string()),
     };
 
     let handshake = match timeout(session.ctx.settings.packet_timeout, session.read_frame()).await {
@@ -108,9 +119,20 @@ pub struct Session {
     pub player_uuid: Uuid,
     pub client_view_distance: Option<i8>,
     pub logged_tick_end: bool,
+    held_item: std::sync::Mutex<String>,
 }
 
 impl Session {
+    /// The currently held item (best-effort tracking from creative slot
+    /// packets; defaults to grass_block).
+    pub fn held_item_name(&self) -> String {
+        self.held_item.lock().expect("held item lock").clone()
+    }
+
+    /// Updates the tracked held item.
+    pub fn set_held_item(&self, name: String) {
+        *self.held_item.lock().expect("held item lock") = name;
+    }
     async fn send(&mut self, id: i32, body: &[u8]) -> std::io::Result<()> {
         send_frame(&mut self.write_half, self.reader.codec(), id, body).await
     }
@@ -378,6 +400,14 @@ async fn login_flow(session: &mut Session) {
     }
 }
 
+/// Whether the client has ticked at least once.
+fn note_tick_end(session: &mut Session) {
+    if !session.logged_tick_end {
+        session.logged_tick_end = true;
+        tracing::debug!(peer = %session.peer, "client tick end received");
+    }
+}
+
 /// The vanilla-valid player name charset.
 fn valid_player_name(name: &str) -> bool {
     !name.is_empty()
@@ -599,14 +629,15 @@ fn log_plugin_message(session: &Session, body: &[u8], state: &str) {
     }
 }
 
-/// Play state: join burst replay, spawn teleport + confirmation, then the
-/// steady loop (keep-alives) until disconnect.
-async fn play_flow(session: &mut Session) {
+/// Sends the pre-position join burst (play Login, difficulty, abilities,
+/// held item), then the spawn position sync, and waits for the 26.3
+/// confirmation echo. Returns the spawn position on success.
+async fn join_and_confirm(session: &mut Session) -> Option<(f64, f64, f64)> {
     let settings = session.ctx.settings.clone();
-    let ctx = Arc::clone(&session.ctx);
+    let (sx, sy, sz) = session.ctx.world.player_spawn();
 
-    // Pre-position replay with Login and abilities substitution.
-    for packet in &ctx.cache.play_pre_position {
+    let packets: Vec<_> = session.ctx.cache.play_pre_position.clone();
+    for packet in &packets {
         match packet.id {
             pid::LOGIN => send_play_login(session).await,
             pid::PLAYER_ABILITIES => {
@@ -620,29 +651,27 @@ async fn play_flow(session: &mut Session) {
                     .await
                     .is_err()
                 {
-                    return;
+                    return None;
                 }
             }
             _ => {
                 if session.send(packet.id, replay_body(packet)).await.is_err() {
-                    return;
+                    return None;
                 }
             }
         }
     }
 
-    // Spawn teleport (values captured from the vanilla exchange).
-    let teleport = session.ctx.cache.teleport;
-    let sync = PlayerPositionSync {
-        teleport_id: teleport.id,
-        x: teleport.x,
-        y: teleport.y,
-        z: teleport.z,
+    let sync = mc_protocol::play::PlayerPositionSync {
+        teleport_id: 1,
+        x: sx,
+        y: sy,
+        z: sz,
         velocity_x: 0.0,
         velocity_y: 0.0,
         velocity_z: 0.0,
-        yaw: teleport.yaw,
-        pitch: teleport.pitch,
+        yaw: 0.0,
+        pitch: 0.0,
         flags: 0,
     };
     if session
@@ -650,100 +679,153 @@ async fn play_flow(session: &mut Session) {
         .await
         .is_err()
     {
-        return;
+        return None;
     }
     tracing::info!(
         peer = %session.peer,
-        teleport_id = teleport.id,
-        x = teleport.x,
-        y = teleport.y,
-        z = teleport.z,
+        teleport_id = 1,
+        x = sx,
+        y = sy,
+        z = sz,
         "spawn position sent; waiting for confirmation"
     );
 
-    // Wait for the 26.3 confirmation echo (other packets tolerated).
     loop {
         match timeout(settings.packet_timeout, session.read_frame()).await {
-            Ok(Ok(frame)) => {
-                tracing::debug!(peer = %session.peer, state = "play", id = frame.id, "frame while waiting for teleport confirm");
-                match frame.id {
-                    pid::CONFIRM_TELEPORTATION => {
-                        match ConfirmTeleportation::decode(PacketCursor::new(&frame.body)) {
-                            Ok(confirm) if confirm.teleport_id == teleport.id => {
-                                tracing::info!(
-                                    peer = %session.peer,
-                                    teleport_id = confirm.teleport_id,
-                                    "teleport confirmed"
-                                );
-                                break;
-                            }
-                            Ok(confirm) => {
-                                tracing::warn!(
-                                    peer = %session.peer,
-                                    expected = teleport.id,
-                                    got = confirm.teleport_id,
-                                    "teleport id mismatch"
-                                );
-                                session
-                                    .kick(pid::DISCONNECT, "Invalid teleport confirmation")
-                                    .await;
-                                return;
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    peer = %session.peer,
-                                    error = %e,
-                                    "malformed teleport confirm"
-                                );
-                                session
-                                    .kick(pid::DISCONNECT, "Malformed teleport confirmation")
-                                    .await;
-                                return;
-                            }
+            Ok(Ok(frame)) => match frame.id {
+                pid::CONFIRM_TELEPORTATION => {
+                    match ConfirmTeleportation::decode(PacketCursor::new(&frame.body)) {
+                        Ok(confirm) if confirm.teleport_id == 1 => {
+                            tracing::info!(peer = %session.peer, "teleport confirmed");
+                            return Some((sx, sy, sz));
+                        }
+                        Ok(confirm) => {
+                            tracing::warn!(
+                                peer = %session.peer,
+                                expected = 1,
+                                got = confirm.teleport_id,
+                                "teleport id mismatch"
+                            );
+                            session
+                                .kick(pid::DISCONNECT, "Invalid teleport confirmation")
+                                .await;
+                            return None;
+                        }
+                        Err(e) => {
+                            tracing::warn!(peer = %session.peer, error = %e, "malformed teleport confirm");
+                            session
+                                .kick(pid::DISCONNECT, "Malformed teleport confirmation")
+                                .await;
+                            return None;
                         }
                     }
-                    pid::CLIENT_TICK_END => note_tick_end(session),
-                    pid::KEEP_ALIVE_REPLY => {}
-                    other => {
-                        tracing::debug!(
-                            peer = %session.peer,
-                            state = "play",
-                            id = other,
-                            "packet during teleport wait"
-                        );
-                    }
                 }
-            }
+                pid::CLIENT_TICK_END => note_tick_end(session),
+                pid::KEEP_ALIVE_REPLY => {}
+                _ => {}
+            },
             Ok(Err(e)) => {
-                tracing::debug!(
-                    peer = %session.peer,
-                    error = %e,
-                    "teleport confirm read failed"
-                );
-                return;
+                tracing::debug!(peer = %session.peer, error = %e, "teleport confirm read failed");
+                return None;
             }
             Err(_) => {
                 session
                     .kick(pid::DISCONNECT, "Teleport confirmation timed out")
                     .await;
-                return;
+                return None;
             }
         }
     }
+}
 
-    // Post-position replay: default spawn, game event 13 (waiting for
-    // chunks), center chunk, chunk batches, attributes, etc.
-    for packet in &ctx.cache.play_post_position {
-        if session.send(packet.id, replay_body(packet)).await.is_err() {
+/// Play state: join burst replay, spawn teleport + confirmation, then the
+/// steady loop (keep-alives) until disconnect.
+async fn play_flow(session: &mut Session) {
+    let settings = session.ctx.settings.clone();
+    let Some((sx, sy, sz)) = join_and_confirm(session).await else {
+        return;
+    };
+    let center = ((sx as i32) >> 4, (sz as i32) >> 4);
+    if session
+        .send(
+            pid::GAME_EVENT,
+            &crate::world_host::game_event_packet(13, 0.0),
+        )
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if session
+        .send(
+            pid::SET_CENTER_CHUNK,
+            &crate::world_host::center_chunk_packet(center.0, center.1),
+        )
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let r = settings.view_distance;
+    let mut batch: Vec<(i32, i32)> = Vec::new();
+    for dx in -r..=r {
+        for dz in -r..=r {
+            batch.push((center.0 + dx, center.1 + dz));
+        }
+    }
+    // Send the initial chunk burst with batch framing. The ack
+    // (`Chunk Batch Received`) is a flow-control hint only; we do not
+    // block the tick/keep-alive loop waiting for it — acks and client
+    // packets are drained in the steady state below.
+    for (i, (cx, cz)) in batch.iter().enumerate() {
+        if i % 8 == 0 && session.send(pid::CHUNK_BATCH_START, &[]).await.is_err() {
+            return;
+        }
+        let light = session.ctx.light_template(*cx, *cz);
+        send_world_chunk(session, *cx, *cz, light.as_deref()).await;
+        if ((i + 1) % 8 == 0 || i + 1 == batch.len())
+            && session.send(pid::CHUNK_BATCH_FINISHED, &[]).await.is_err()
+        {
             return;
         }
     }
-
+    let mut spawn_w = PacketWriter::new();
+    let packed =
+        ((sx as i64 & 0x3FF_FFFF) << 38) | ((sz as i64 & 0x3FF_FFFF) << 12) | ((sy as i64) & 0xFFF);
+    spawn_w.i64(packed);
+    spawn_w.f32(0.0);
+    if session
+        .send(pid::SET_DEFAULT_SPAWN, &spawn_w.finish())
+        .await
+        .is_err()
+    {
+        return;
+    }
     steady_state(session).await;
 }
 
-/// Sends the play Login packet, substituting configured view distance and
-/// gamemode into the replayed vanilla values.
+async fn send_world_chunk(session: &mut Session, cx: i32, cz: i32, light: Option<&[u8]>) {
+    let Ok(chunk) = session.ctx.world.chunk(cx, cz) else {
+        return;
+    };
+    let total_states = session.ctx.registry.state_count();
+    let water = session
+        .ctx
+        .registry
+        .state_for("minecraft:water", &[])
+        .unwrap_or(-1);
+    let lava = session
+        .ctx
+        .registry
+        .state_for("minecraft:lava", &[])
+        .unwrap_or(-1);
+    let packet =
+        mc_world::tracking::assemble_chunk_packet(&chunk, light, total_states, &[water, lava]);
+    let _ = session
+        .send(pid::LEVEL_CHUNK_WITH_LIGHT, &packet.body)
+        .await;
+}
+
 async fn send_play_login(session: &mut Session) {
     let settings = session.ctx.settings.clone();
     let packet = session
@@ -758,44 +840,23 @@ async fn send_play_login(session: &mut Session) {
         return;
     };
     let body = replay_body(&packet);
-    let mut login = match PlayLogin::decode(PacketCursor::new(body)) {
-        Ok(login) => login,
-        Err(e) => {
-            tracing::warn!(peer = %session.peer, error = %e, "cached play login undecodable; sending raw");
-            let _ = session.send(pid::LOGIN, body).await;
-            return;
-        }
+    let Ok(mut login) = PlayLogin::decode(PacketCursor::new(body)) else {
+        tracing::warn!(peer = %session.peer, "cached play login undecodable; sending raw");
+        let _ = session.send(pid::LOGIN, body).await;
+        return;
     };
     login.view_distance = settings.view_distance;
     login.game_mode = settings.gamemode;
     let encoded = login.encode();
-    if let Err(e) = session.send(pid::LOGIN, &encoded).await {
-        tracing::debug!(peer = %session.peer, error = %e, "play login write failed");
-    }
+    let _ = session.send(pid::LOGIN, &encoded).await;
 }
 
-fn note_tick_end(session: &mut Session) {
-    if !session.logged_tick_end {
-        session.logged_tick_end = true;
-        tracing::debug!(
-            peer = %session.peer,
-            "client tick end received (client is ticking)"
-        );
-    }
-}
-
-/// The steady play loop: serve keep-alives (one outstanding at a time,
-/// disconnect on the reply timeout like vanilla), tolerate/track
-/// everything the client sends, and never panic on junk.
 async fn steady_state(session: &mut Session) {
     let settings = session.ctx.settings.clone();
-    // Fine-grained ticker for deadline checks; keep-alives are sent when
-    // none is outstanding and the interval has elapsed, and the client is
-    // disconnected when a sent keep-alive goes unanswered for the timeout.
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.reset();
-    ticker.tick().await; // consume the immediate first tick
+    ticker.tick().await;
     let mut last_sent = Instant::now();
     let mut pending: Option<i64> = None;
     let mut rng = mc_core::random::JavaRandom::new(
@@ -804,9 +865,18 @@ async fn steady_state(session: &mut Session) {
             .map(|d| d.subsec_nanos() as i64 ^ d.as_secs() as i64)
             .unwrap_or(0),
     );
-
+    let (px0, py0, pz0) = session.ctx.world.player_spawn();
+    let mut px = px0;
+    let mut py = py0;
+    let mut pz = pz0;
+    let mut player_chunks = mc_world::tracking::PlayerChunks::new(settings.view_distance);
+    let center = ((px as i32) >> 4, (pz as i32) >> 4);
+    for dx in -(settings.view_distance + 1)..=(settings.view_distance + 1) {
+        for dz in -(settings.view_distance + 1)..=(settings.view_distance + 1) {
+            player_chunks.sent.insert((center.0 + dx, center.1 + dz));
+        }
+    }
     tracing::info!(peer = %session.peer, "play steady state reached");
-
     loop {
         tokio::select! {
             frame = session.read_frame() => {
@@ -814,90 +884,74 @@ async fn steady_state(session: &mut Session) {
                     Ok(frame) => {
                         match frame.id {
                             pid::KEEP_ALIVE_REPLY => {
-                                match mc_protocol::configuration::keepalive::decode_keep_alive(
-                                    &frame.body,
-                                ) {
-                                    Some(id) => {
-                                        match pending {
-                                            Some(expected) if id == expected => {
-                                                pending = None;
-                                            }
-                                            // Stale or unsolicited replies are
-                                            // dropped: vanilla only disconnects
-                                            // on the keep-alive timeout.
-                                            Some(expected) => {
-                                                tracing::debug!(
-                                                    peer = %session.peer,
-                                                    expected,
-                                                    got = id,
-                                                    "dropping stale keep alive reply"
-                                                );
-                                            }
-                                            None => {}
+                                match mc_protocol::configuration::keepalive::decode_keep_alive(&frame.body) {
+                                    Some(id) => match pending {
+                                        Some(expected) if id == expected => { pending = None; }
+                                        Some(expected) => {
+                                            tracing::debug!(peer = %session.peer, expected, got = id, "dropping stale keep alive reply");
                                         }
-                                    }
+                                        None => {}
+                                    },
                                     None => {
-                                        tracing::warn!(
-                                            peer = %session.peer,
-                                            "malformed keep alive reply"
-                                        );
+                                        tracing::warn!(peer = %session.peer, "malformed keep alive reply");
                                     }
                                 }
                             }
-                            pid::CONFIRM_TELEPORTATION => {
-                                tracing::debug!(peer = %session.peer, "unexpected teleport confirm");
+                            0x1E..=0x21 => {
+                                if let Some((nx, ny, nz)) = decode_position(&frame.body, frame.id, px, py, pz) {
+                                    px = nx;
+                                    py = ny;
+                                    pz = nz;
+                                    let (to_send, to_forget) = player_chunks.update_center(px as i32, pz as i32);
+                                    for (fx, fz) in &to_forget {
+                                        let mut w = PacketWriter::new();
+                                        w.varint(*fx).varint(*fz);
+                                        let _ = session.send(pid::FORGET_CHUNK, &w.finish()).await;
+                                    }
+                                    if !to_send.is_empty() {
+                                        for (scx, scz) in &to_send {
+                                            let light = session.ctx.light_template(*scx, *scz);
+                                            send_world_chunk(session, *scx, *scz, light.as_deref()).await;
+                                        }
+                                        tracing::debug!(peer = %session.peer, sent = to_send.len(), forgotten = to_forget.len(), "chunk streaming update");
+                                    }
+                                }
+                            }
+                            0x29 => {
+                                handle_player_action(session, &frame.body, px, py, pz).await;
+                            }
+                            0x42 => {
+                                handle_use_item_on(session, &frame.body, px, py, pz).await;
+                            }
+                            0x39 => {
+                                track_creative_slot(session, &frame.body);
+                            }
+                            0x36 => {
+                                tracing::debug!(peer = %session.peer, "held item changed");
                             }
                             pid::CLIENT_TICK_END => note_tick_end(session),
                             pid::CHUNK_BATCH_RECEIVED => {}
                             pid::PLAYER_LOADED => {
                                 tracing::info!(peer = %session.peer, "player loaded");
                             }
-                            0x1E..=0x21 => {
-                                // Movement packets: not simulated in the void
-                                // world yet; tracked at trace level.
-                                tracing::trace!(
-                                    peer = %session.peer,
-                                    state = "play",
-                                    id = frame.id,
-                                    "movement"
-                                );
-                            }
                             pid::PONG => {}
-                            pid::PING_REQUEST => {
-                                // Layout unverified by capture; echo the raw
-                                // payload byte-for-byte.
+                            0x26 => {
                                 let _ = session.send(0x3F, &frame.body).await;
                             }
                             0x0E => {
-                                // Play-state Client Information.
                                 handle_client_information(session, &frame.body);
                             }
                             0x16 => {
                                 log_plugin_message(session, &frame.body, "play");
                             }
                             0x28 => {
-                                tracing::debug!(
-                                    peer = %session.peer,
-                                    flags = frame.body.first().copied().unwrap_or(0),
-                                    "client abilities update"
-                                );
+                                tracing::debug!(peer = %session.peer, flags = frame.body.first().copied().unwrap_or(0), "client abilities update");
                             }
                             0x0C => {
-                                tracing::info!(
-                                    peer = %session.peer,
-                                    hex = %Session::hex_preview(&frame.body),
-                                    "client status"
-                                );
+                                tracing::info!(peer = %session.peer, hex = %Session::hex_preview(&frame.body), "client status");
                             }
                             other => {
-                                tracing::warn!(
-                                    peer = %session.peer,
-                                    state = "play",
-                                    id = other,
-                                    len = frame.body.len(),
-                                    hex = %Session::hex_preview(&frame.body),
-                                    "unhandled packet"
-                                );
+                                tracing::warn!(peer = %session.peer, state = "play", id = other, len = frame.body.len(), hex = %Session::hex_preview(&frame.body), "unhandled packet");
                             }
                         }
                     }
@@ -905,14 +959,8 @@ async fn steady_state(session: &mut Session) {
                         if e.kind() == std::io::ErrorKind::UnexpectedEof {
                             tracing::info!(peer = %session.peer, "client disconnected");
                         } else {
-                            tracing::warn!(
-                                peer = %session.peer,
-                                error = %e,
-                                "play read failed; disconnecting"
-                            );
-                            let _ = session
-                                .send(pid::DISCONNECT, &mc_protocol::configuration::disconnect::encode_reason("Internal read error"))
-                                .await;
+                            tracing::warn!(peer = %session.peer, error = %e, "play read failed; disconnecting");
+                            let _ = session.send(pid::DISCONNECT, &mc_protocol::configuration::disconnect::encode_reason("Internal read error")).await;
                         }
                         return;
                     }
@@ -921,13 +969,9 @@ async fn steady_state(session: &mut Session) {
             _ = ticker.tick() => {
                 match pending {
                     Some(_) => {
-                        // A keep-alive is outstanding: kick when the reply
-                        // timeout elapses.
                         if last_sent.elapsed() >= settings.keep_alive_timeout {
                             tracing::warn!(peer = %session.peer, "keep alive timed out");
-                            session
-                                .kick(pid::DISCONNECT, "Failed to keep alive: timed out")
-                                .await;
+                            session.kick(pid::DISCONNECT, "Failed to keep alive: timed out").await;
                             return;
                         }
                     }
@@ -936,14 +980,7 @@ async fn steady_state(session: &mut Session) {
                             let id = rng.next_i64();
                             pending = Some(id);
                             last_sent = Instant::now();
-                            if session
-                                .send(
-                                    pid::KEEP_ALIVE,
-                                    &mc_protocol::configuration::keepalive::encode_keep_alive(id),
-                                )
-                                .await
-                                .is_err()
-                            {
+                            if session.send(pid::KEEP_ALIVE, &mc_protocol::configuration::keepalive::encode_keep_alive(id)).await.is_err() {
                                 tracing::debug!(peer = %session.peer, "keep alive write failed");
                                 return;
                             }
@@ -953,4 +990,127 @@ async fn steady_state(session: &mut Session) {
             }
         }
     }
+}
+
+fn decode_position(body: &[u8], id: i32, ox: f64, oy: f64, oz: f64) -> Option<(f64, f64, f64)> {
+    let mut c = PacketCursor::new(body);
+    match id {
+        0x1E | 0x1F => {
+            let x = c.f64().ok()?;
+            let y = c.f64().ok()?;
+            let z = c.f64().ok()?;
+            let _ = (c.f32().ok()?, c.f32().ok()?);
+            let _flags = c.u8().ok()?;
+            Some((x, y, z))
+        }
+        _ => Some((ox, oy, oz)),
+    }
+}
+
+async fn handle_player_action(session: &mut Session, body: &[u8], px: f64, py: f64, pz: f64) {
+    let Some(action) = crate::world_host::decode_player_action(body) else {
+        tracing::warn!(peer = %session.peer, "malformed player action");
+        return;
+    };
+    if action.status != 0 {
+        let ack = crate::world_host::block_change_ack(action.sequence);
+        let _ = session.send(0x04, &ack).await;
+        return;
+    }
+    let dx = action.x as f64 + 0.5 - px;
+    let dy = action.y as f64 + 0.5 - (py + 1.62);
+    let dz = action.z as f64 + 0.5 - pz;
+    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+    if distance > 6.0 {
+        tracing::warn!(peer = %session.peer, distance = distance, "dig beyond reach ignored");
+        let ack = crate::world_host::block_change_ack(action.sequence);
+        let _ = session.send(0x04, &ack).await;
+        return;
+    }
+    let air = session.ctx.world.blocks.air;
+    match session
+        .ctx
+        .world
+        .set_block(action.x, action.y, action.z, air)
+    {
+        Ok(true) => {
+            tracing::info!(peer = %session.peer, x = action.x, y = action.y, z = action.z, "block broken");
+            let update = crate::world_host::block_update_packet(action.x, action.y, action.z, air);
+            let _ = session.send(0x08, &update).await;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(peer = %session.peer, error = %e, "set_block failed");
+        }
+    }
+    let ack = crate::world_host::block_change_ack(action.sequence);
+    let _ = session.send(0x04, &ack).await;
+}
+
+async fn handle_use_item_on(session: &mut Session, body: &[u8], px: f64, py: f64, pz: f64) {
+    let Some(use_on) = crate::world_host::decode_use_item_on(body) else {
+        tracing::warn!(peer = %session.peer, "malformed use item on");
+        return;
+    };
+    let held = session.held_item_name();
+    let Some(state) = session.ctx.interaction.place_state(&held) else {
+        let ack = crate::world_host::block_change_ack(use_on.sequence);
+        let _ = session.send(0x04, &ack).await;
+        return;
+    };
+    let dx = use_on.x as f64 + 0.5 - px;
+    let dy = use_on.y as f64 + 0.5 - (py + 1.62);
+    let dz = use_on.z as f64 + 0.5 - pz;
+    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+    if distance > 6.0 {
+        tracing::warn!(peer = %session.peer, distance = distance, "place beyond reach ignored");
+        let ack = crate::world_host::block_change_ack(use_on.sequence);
+        let _ = session.send(0x04, &ack).await;
+        return;
+    }
+    match session
+        .ctx
+        .world
+        .set_block(use_on.x, use_on.y, use_on.z, state)
+    {
+        Ok(true) => {
+            tracing::info!(peer = %session.peer, x = use_on.x, y = use_on.y, z = use_on.z, state, "block placed");
+            let update =
+                crate::world_host::block_update_packet(use_on.x, use_on.y, use_on.z, state);
+            let _ = session.send(0x08, &update).await;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(peer = %session.peer, error = %e, "set_block failed");
+        }
+    }
+    let ack = crate::world_host::block_change_ack(use_on.sequence);
+    let _ = session.send(0x04, &ack).await;
+}
+
+fn track_creative_slot(session: &mut Session, body: &[u8]) {
+    let mut c = PacketCursor::new(body);
+    let _slot = match c.varint() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let count = match c.varint() {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    if count == 0 {
+        return;
+    }
+    let item_id = match c.varint() {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let name = session
+        .ctx
+        .registry
+        .item_name(item_id)
+        .unwrap_or_default()
+        .to_string();
+    tracing::debug!(peer = %session.peer, item = %name, "creative slot set");
+    session.set_held_item(name);
 }

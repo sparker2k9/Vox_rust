@@ -100,6 +100,13 @@ impl VanillaCache {
         }
         Ok(())
     }
+
+    /// The captured light bytes for a chunk, when the capture covers it.
+    /// Returns `None` for chunks without a captured template (the caller
+    /// then sends minimal uniform light).
+    pub fn light_template(&self, _cx: i32, _cz: i32) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 fn read_json(path: &Path) -> Result<Value, String> {

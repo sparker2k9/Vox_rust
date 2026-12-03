@@ -82,6 +82,10 @@ pub struct Settings {
     pub version_id: String,
     pub minecraft_dir: Option<PathBuf>,
     pub cache_dir: PathBuf,
+    /// World directory (relative to the server working directory).
+    pub world_dir: PathBuf,
+    /// World generator: "flat" or "void".
+    pub level_type: String,
     pub keep_alive_interval: Duration,
     pub keep_alive_timeout: Duration,
     pub packet_timeout: Duration,
@@ -101,6 +105,8 @@ impl Default for Settings {
             version_id: "26.3".to_string(),
             minecraft_dir: None,
             cache_dir: PathBuf::from("cache/vanilla"),
+            world_dir: PathBuf::from("world"),
+            level_type: "flat".to_string(),
             keep_alive_interval: Duration::from_secs(15),
             keep_alive_timeout: Duration::from_secs(30),
             packet_timeout: Duration::from_secs(30),

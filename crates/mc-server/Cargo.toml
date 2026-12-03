@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 mc-core.workspace = true
+mc-data.workspace = true
+mc-world.workspace = true
 mc-protocol = { workspace = true, features = ["async"] }
 tokio.workspace = true
 tracing.workspace = true

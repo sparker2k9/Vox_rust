@@ -90,10 +90,39 @@ fn run() -> Result<(), String> {
         "capture cache loaded"
     );
 
+    let registry = Arc::new(
+        mc_data::DataRegistry::load(&settings.cache_dir.join("../data-generator/reports"))
+            .map_err(|e| format!("cannot load block registry: {e}"))?,
+    );
+    tracing::info!(
+        states = registry.state_count(),
+        "block-state palette loaded"
+    );
+
+    let world_config = mc_world::WorldConfig {
+        root: settings.world_dir.clone(),
+        generator: mc_world::generator::GeneratorKind::from_setting(&settings.level_type)
+            .ok_or_else(|| format!("unknown level-type: {}", settings.level_type))?,
+    };
+    let world = mc_world::World::open(&world_config, Arc::clone(&registry), version.protocol)
+        .map_err(|e| format!("cannot open world: {e}"))?;
+    tracing::info!(
+        generator = ?world_config.generator,
+        spawn = ?world.spawn,
+        "world opened"
+    );
+
+    let interaction = mc_world::tracking::Interaction {
+        registry: Arc::clone(&registry),
+    };
+
     let context = Arc::new(ServerContext {
         settings: settings.clone(),
         version: Some(version),
         cache,
+        world,
+        registry: Arc::clone(&registry),
+        interaction,
     });
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
