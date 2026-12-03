@@ -41,6 +41,26 @@ async fn login_to_spawn_with_real_vanilla_cache() {
     assert_eq!(cache.protocol, 777, "cache must be a 26.3 capture");
 
     let expected_protocol = cache.protocol;
+    let registry = std::sync::Arc::new(
+        mc_data::DataRegistry::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../cache/data-generator/reports"),
+        )
+        .unwrap_or_default(),
+    );
+    let world_config = mc_world::WorldConfig {
+        root: std::env::temp_dir().join("horizon-real-cache-test-world"),
+        generator: mc_world::generator::GeneratorKind::Void,
+    };
+    let world = mc_world::World::open(
+        &world_config,
+        std::sync::Arc::clone(&registry),
+        expected_protocol,
+    )
+    .expect("world opens");
+    let interaction = mc_world::tracking::Interaction {
+        registry: std::sync::Arc::clone(&registry),
+    };
     let context = std::sync::Arc::new(mc_server::connection::ServerContext {
         settings: settings.clone(),
         version: Some(mc_protocol::version::VersionInfo {
@@ -50,6 +70,9 @@ async fn login_to_spawn_with_real_vanilla_cache() {
             source: std::path::PathBuf::from("cache"),
         }),
         cache,
+        world,
+        registry,
+        interaction,
     });
     let server = mc_server::spawn(context).await.expect("server binds");
 

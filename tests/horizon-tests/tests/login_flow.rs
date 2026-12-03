@@ -151,17 +151,27 @@ async fn full_login_to_spawn_with_keep_alive() {
     assert_eq!(center.id, pid::SET_CENTER_CHUNK);
 
     // Keep-alive arrives on the short test interval; the reply is
-    // validated by the server.
-    let keep_alive = client.read_frame().await.expect("keep alive");
-    assert_eq!(keep_alive.id, pid::KEEP_ALIVE);
+    // validated by the server. The initial chunk burst (batch framing,
+    // level chunks, default spawn) is interleaved, so drain until the
+    // keep-alive.
+    let keep_alive = loop {
+        let frame = client.read_frame().await.expect("packet");
+        if frame.id == pid::KEEP_ALIVE {
+            break frame;
+        }
+    };
     client
         .send(pid::KEEP_ALIVE_REPLY, &keep_alive.body)
         .await
         .expect("keep alive reply");
 
     // Second keep-alive round trip, then a clean disconnect.
-    let keep_alive = client.read_frame().await.expect("keep alive 2");
-    assert_eq!(keep_alive.id, pid::KEEP_ALIVE);
+    let keep_alive = loop {
+        let frame = client.read_frame().await.expect("packet");
+        if frame.id == pid::KEEP_ALIVE {
+            break frame;
+        }
+    };
     client
         .send(pid::KEEP_ALIVE_REPLY, &keep_alive.body)
         .await

@@ -233,12 +233,35 @@ pub fn test_context_from(
     view_distance: i32,
     version: Option<mc_protocol::version::VersionInfo>,
 ) -> Arc<ServerContext> {
+    use std::sync::Arc as StdArc;
     let mut settings = settings;
     settings.port = 0;
     settings.view_distance = view_distance;
+    let cache = synthetic_cache(protocol, view_distance);
+    let registry = StdArc::new(
+        mc_data::DataRegistry::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../cache/data-generator/reports"),
+        )
+        .unwrap_or_else(|_| mc_data::DataRegistry::minimal()),
+    );
+    let world_config = mc_world::WorldConfig {
+        root: std::env::temp_dir().join("horizon-test-world"),
+        generator: mc_world::generator::GeneratorKind::Void,
+    };
+    let world = mc_world::World::open(&world_config, StdArc::clone(&registry), protocol)
+        .unwrap_or_else(|_| {
+            mc_world::World::open(&world_config, StdArc::clone(&registry), 777).unwrap()
+        });
+    let interaction = mc_world::tracking::Interaction {
+        registry: StdArc::clone(&registry),
+    };
     Arc::new(ServerContext {
         settings,
         version,
-        cache: synthetic_cache(protocol, view_distance),
+        cache,
+        world,
+        registry,
+        interaction,
     })
 }

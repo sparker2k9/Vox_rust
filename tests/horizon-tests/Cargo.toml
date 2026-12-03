@@ -10,16 +10,25 @@ publish = false
 name = "capture-bot"
 path = "src/bin/capture_bot.rs"
 
-# Dependencies used by the capture-bot binary, the shared test-client
-# library, and the integration test targets.
+[[bin]]
+name = "dump_chunk"
+path = "src/bin/dump_chunk.rs"
+
+[[bin]]
+name = "parse_chunk"
+path = "src/bin/parse_chunk.rs"
+
+# Dependencies used by the capture-bot and dump/parse binaries, the shared
+# test-client library, and the integration test targets.
 [dependencies]
 mc-core.workspace = true
 mc-nbt.workspace = true
 mc-protocol = { workspace = true, features = ["async"] }
+mc-data.workspace = true
+mc-world.workspace = true
 mc-server.workspace = true
 serde_json.workspace = true
 flate2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-
