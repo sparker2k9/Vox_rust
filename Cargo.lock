@@ -150,6 +150,13 @@ name = "mc-core"
 version = "0.1.0"
 
 [[package]]
+name = "mc-data"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "mc-nbt"
 version = "0.1.0"
 dependencies = [

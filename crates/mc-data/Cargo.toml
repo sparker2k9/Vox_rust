@@ -1,0 +1,9 @@
+[package]
+name = "mc-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runtime block-state palette and registries built from the vanilla data-generator reports"
+
+[dependencies]
+serde_json.workspace = true

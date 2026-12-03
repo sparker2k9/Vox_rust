@@ -5,6 +5,7 @@ members = [
     "crates/mc-nbt",
     "crates/mc-protocol",
     "crates/mc-server",
+    "crates/mc-data",
     "crates/mc-capture",
     "tests/horizon-tests",
 ]
@@ -30,6 +31,7 @@ mc-core = { path = "crates/mc-core" }
 mc-nbt = { path = "crates/mc-nbt" }
 mc-protocol = { path = "crates/mc-protocol" }
 mc-server = { path = "crates/mc-server" }
+mc-data = { path = "crates/mc-data" }
 
 [profile.release]
 lto = "thin"
