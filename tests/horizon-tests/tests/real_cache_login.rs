@@ -32,6 +32,7 @@ async fn login_to_spawn_with_real_vanilla_cache() {
     };
 
     let settings = Settings {
+        port: 0,
         motd: "real cache test".to_string(),
         cache_dir,
         ..Settings::default()

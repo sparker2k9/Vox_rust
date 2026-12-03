@@ -10,7 +10,7 @@ pub mod vanilla_cache;
 pub use settings::{Settings, TomlFile, DEFAULT_PORT};
 pub use vanilla_cache::VanillaCache;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use tokio::sync::watch;
@@ -18,37 +18,74 @@ use tokio::task::JoinHandle;
 
 use connection::ServerContext;
 
-/// A running server: its bound address plus a shutdown control.
+/// A running server: its bound address(es) plus a shutdown control.
 pub struct RunningServer {
-    /// The address the server is listening on.
+    /// The primary (IPv4) address the server is listening on.
     pub addr: SocketAddr,
+    /// Every bound address (IPv4 plus IPv6 when dual-stack was possible).
+    pub addrs: Vec<SocketAddr>,
     shutdown: watch::Sender<bool>,
-    handle: JoinHandle<()>,
+    handles: Vec<JoinHandle<()>>,
 }
 
 impl RunningServer {
-    /// Stops accepting connections, waits for the accept loop to finish,
+    /// Stops accepting connections, waits for the accept loops to finish,
     /// and returns once the server is down.
     pub async fn shutdown(self) {
         let _ = self.shutdown.send(true);
-        let _ = self.handle.await;
+        for handle in self.handles {
+            let _ = handle.await;
+        }
     }
 }
 
-/// Binds the server and starts the accept loop in the background.
+/// Binds the server and starts the accept loops in the background.
+///
+/// When the configured bind address is the unspecified IPv4 address
+/// (`0.0.0.0`), the server additionally binds `[::]` on the same port so
+/// clients that resolve `localhost` to `::1` can connect. IPv4-mapped
+/// double-accept is avoided: whichever stack the OS gives us, the other
+/// family has its own listener.
 pub async fn spawn(context: Arc<ServerContext>) -> std::io::Result<RunningServer> {
-    let listener = tokio::net::TcpListener::bind(SocketAddr::new(
-        context.settings.bind_addr,
-        context.settings.port,
-    ))
-    .await?;
-    let addr = listener.local_addr()?;
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let handle = tokio::spawn(accept_loop(listener, context, shutdown_rx));
+    let port = context.settings.port;
+    let v4 =
+        tokio::net::TcpListener::bind(SocketAddr::new(context.settings.bind_addr, port)).await?;
+    let v4_addr = v4.local_addr()?;
+
+    let mut listeners = vec![v4];
+    let mut addrs = vec![v4_addr];
+    let dual_stack = context.settings.bind_addr == IpAddr::from([0, 0, 0, 0]);
+    if dual_stack {
+        match tokio::net::TcpListener::bind(SocketAddr::new(
+            IpAddr::from(Ipv6Addr::UNSPECIFIED),
+            port,
+        ))
+        .await
+        {
+            Ok(v6) => {
+                addrs.push(v6.local_addr()?);
+                listeners.push(v6);
+                tracing::info!(addr = %addrs.last().unwrap(), "also listening on IPv6");
+            }
+            // No IPv6 support (or the port is taken by the dual-stack
+            // mapping): the IPv4 listener alone is fine.
+            Err(_) => {}
+        }
+    }
+
+    let (shutdown_tx, _) = watch::channel(false);
+    let mut handles = Vec::new();
+    for listener in listeners {
+        let context = Arc::clone(&context);
+        let shutdown_rx = shutdown_tx.subscribe();
+        handles.push(tokio::spawn(accept_loop(listener, context, shutdown_rx)));
+    }
+
     Ok(RunningServer {
-        addr,
+        addr: v4_addr,
+        addrs,
         shutdown: shutdown_tx,
-        handle,
+        handles,
     })
 }
 

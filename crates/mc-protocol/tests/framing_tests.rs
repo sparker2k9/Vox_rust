@@ -114,7 +114,7 @@ fn status_json_shape() -> Result<()> {
     assert_eq!(parsed["version"]["protocol"], 777);
     assert_eq!(parsed["players"]["online"], 0);
     assert_eq!(parsed["players"]["max"], 20);
-    assert_eq!(parsed["description"]["text"], "MOTD");
+    assert_eq!(parsed["description"], "MOTD");
     Ok(())
 }
 
@@ -123,8 +123,8 @@ fn status_json_is_byte_stable() {
     let a = status::status_response_json("26.3", 1, 0, 20, "x").unwrap();
     let b = status::status_response_json("26.3", 1, 0, 20, "x").unwrap();
     assert_eq!(a, b);
-    // Key order matches the vanilla server's response layout.
-    let keys: Vec<&str> = vec!["version", "players", "description"];
+    // Key order matches the vanilla 26.3 server's response layout.
+    let keys: Vec<&str> = vec!["description", "players", "version"];
     let mut last = 0;
     for key in keys {
         let pos = a.find(key).expect("key present");

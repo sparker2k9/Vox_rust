@@ -7,6 +7,16 @@ own vanilla server, plus the public protocol documentation snapshot in
 
 ## Verified identical (capture or live differential)
 
+* **Status response shape**: byte-aligned with the vanilla 26.3 server's
+  captured response — bare-string `description`, alphabetical keys
+  (`description`, `players` (`max`, `online`), `version`). Found by
+  capturing a vanilla status ping and diffing after a real client
+  rejected the earlier `{"text": ...}` component form.
+* **Dual-stack listener**: the server binds both `0.0.0.0` and `[::]`
+  when the bind address is unspecified, because Java clients resolving
+  `localhost` may dial `::1` first (a Java-only IPv4 listener causes
+  "Connection refused: getsockopt" client-side).
+
 * **Framing**: VarInt length prefix; after Set Compression the
   `[packet length][data length][zlib data]` envelope with a 0 data length
   for sub-threshold packets. Caps: 2^21−1 frame, 2^23 decompressed.

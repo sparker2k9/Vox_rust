@@ -35,7 +35,7 @@ async fn status_ping_with_fallback_version() {
     assert_eq!(json["version"]["protocol"], 999);
     assert_eq!(json["players"]["online"], 0);
     assert_eq!(json["players"]["max"], 20);
-    assert_eq!(json["description"]["text"], "test server");
+    assert_eq!(json["description"], "test server");
 
     client
         .send(0x01, &0x0123_4567_89AB_CDEFu64.to_be_bytes())

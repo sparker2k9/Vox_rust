@@ -2,9 +2,11 @@
 //!
 //! The status response is a JSON object; the vanilla client reads
 //! `version.name`, `version.protocol`, `players.max`, `players.online`
-//! and `description`. Field order in the output matches the vanilla
-//! server's (version, players, description, favicon) for byte-stable
-//! responses.
+//! and `description`. The output shape is byte-aligned with the vanilla
+//! 26.3 server's captured response: keys in the order
+//! `description` / `players` (`max`, `online`) / `version`, and the MOTD
+//! as a **bare string** description (the form the vanilla server emits
+//! and the 26.3 client demonstrably accepts).
 
 use serde_json::{json, Value as Json};
 
@@ -24,16 +26,14 @@ pub fn status_response_json(
     motd: &str,
 ) -> Result<String> {
     let body = json!({
+        "description": motd,
+        "players": {
+            "max": players_max,
+            "online": players_online,
+        },
         "version": {
             "name": version_name,
             "protocol": protocol,
-        },
-        "players": {
-            "online": players_online,
-            "max": players_max,
-        },
-        "description": {
-            "text": motd,
         },
     });
     Ok(serde_json::to_string(&body)?)
@@ -67,12 +67,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn status_json_matches_vanilla_layout() {
-        let out = status_response_json("26.3", 999, 0, 20, "Hello").unwrap();
-        // Byte-stable, field order as the vanilla server emits it.
+    fn status_json_matches_vanilla_26_3_response() {
+        // Byte-for-byte the shape captured from the vanilla 26.3 server:
+        // bare-string description, alphabetical top-level keys.
+        let out = status_response_json("26.3", 777, 0, 5, "Horizon capture sandbox").unwrap();
         assert_eq!(
             out,
-            r#"{"version":{"name":"26.3","protocol":999},"players":{"online":0,"max":20},"description":{"text":"Hello"}}"#
+            "{\"description\":\"Horizon capture sandbox\",\"players\":{\"max\":5,\"online\":0},\"version\":{\"name\":\"26.3\",\"protocol\":777}}"
         );
     }
 
@@ -80,10 +81,7 @@ mod tests {
     fn status_json_escapes_motd() {
         let out = status_response_json("26.3", 1, 0, 20, "line1\nline2 \"quoted\"").unwrap();
         let parsed: Json = serde_json::from_str(&out).unwrap();
-        assert_eq!(
-            parsed["description"]["text"],
-            json!("line1\nline2 \"quoted\"")
-        );
+        assert_eq!(parsed["description"], json!("line1\nline2 \"quoted\""));
     }
 
     #[test]
