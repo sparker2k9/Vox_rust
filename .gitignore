@@ -9,3 +9,4 @@
 # Derived-from-the-game runtime caches: never committed.
 /captures/
 /cache/
+/reference/
