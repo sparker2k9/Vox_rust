@@ -42,6 +42,10 @@ path = "src/bin/batch_frames.rs"
 name = "batch_probe"
 path = "src/bin/batch_probe.rs"
 
+[[bin]]
+name = "packet_dump"
+path = "src/bin/packet_dump.rs"
+
 # Dependencies used by the capture-bot and dump/parse binaries, the shared
 # test-client library, and the integration test targets.
 [dependencies]

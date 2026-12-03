@@ -66,12 +66,32 @@ async fn main() -> std::io::Result<()> {
     // Play: confirm the spawn teleport, then watch the batch framing.
     let mut chunks = 0;
     let mut batches = 0;
+    let mut spawn_ok = false;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
     while tokio::time::Instant::now() < deadline {
         let Ok(frame) = client.read_frame().await else {
             break;
         };
         match frame.id {
+            pid::SET_DEFAULT_SPAWN => {
+                let mut c = PacketCursor::new(&frame.body);
+                let dimension = c.string()?;
+                let packed = c.i64()?;
+                let yaw = c.f32()?;
+                let pitch = c.f32()?;
+                let x = (packed >> 38) as i32;
+                let y = (packed << 52 >> 52) as i32;
+                let z = (packed << 26 >> 38) as i32;
+                println!(
+                    "spawn: dimension={dimension} pos=({x},{y},{z}) yaw={yaw} pitch={pitch} \
+                     trailing={} (body {} bytes)",
+                    c.remaining(),
+                    frame.body.len()
+                );
+                assert_eq!(c.remaining(), 0, "spawn body fully consumed");
+                assert_eq!(dimension, "minecraft:overworld");
+                spawn_ok = true;
+            }
             pid::PLAYER_POSITION => {
                 let sync =
                     mc_protocol::play::PlayerPositionSync::decode(PacketCursor::new(&frame.body))
@@ -107,6 +127,6 @@ async fn main() -> std::io::Result<()> {
             _ => {}
         }
     }
-    println!("{batches} batches, {chunks} chunks left open");
+    println!("{batches} batches, {chunks} chunks left open, spawn_ok={spawn_ok}");
     Ok(())
 }

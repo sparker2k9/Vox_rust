@@ -207,17 +207,30 @@ async fn full_login_to_spawn_with_keep_alive() {
     // Keep-alive arrives on the short test interval; the reply is
     // validated by the server. The initial chunk burst (batch framing,
     // level chunks, default spawn) is interleaved, so drain until the
-    // keep-alive, validating the batch framing and every chunk packet
-    // boundary on the way.
+    // keep-alive, validating the batch framing, the default spawn packet
+    // and every chunk packet boundary on the way.
     let mut chunks_seen = 0u32;
     let mut batch_open = false;
     let mut batch_chunks = 0i32;
+    let mut spawn_seen = false;
     let keep_alive = loop {
         let frame = client.read_frame().await.expect("packet");
         if frame.id == pid::KEEP_ALIVE {
             break frame;
         }
         match frame.id {
+            pid::SET_DEFAULT_SPAWN => {
+                // LevelData.RespawnData: dimension string, packed BlockPos,
+                // yaw, pitch. Sending only the position crashed the client.
+                let mut c = PacketCursor::new(&frame.body);
+                let dimension = c.string().expect("dimension");
+                assert_eq!(dimension, "minecraft:overworld");
+                let _packed = c.i64().expect("packed block pos");
+                let _yaw = c.f32().expect("yaw");
+                let _pitch = c.f32().expect("pitch");
+                assert_eq!(c.remaining(), 0, "spawn packet fully consumed");
+                spawn_seen = true;
+            }
             pid::LEVEL_CHUNK_WITH_LIGHT => {
                 assert!(batch_open, "every chunk arrives inside a batch");
                 assert_chunk_packet_consumed(&frame.body);
@@ -245,6 +258,7 @@ async fn full_login_to_spawn_with_keep_alive() {
         }
     };
     assert!(chunks_seen > 0, "the spawn burst includes chunk packets");
+    assert!(spawn_seen, "the default spawn position is sent");
     assert!(!batch_open, "the last batch is closed");
     assert_eq!(
         batch_chunks, 0,

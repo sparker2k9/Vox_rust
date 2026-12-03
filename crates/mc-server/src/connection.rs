@@ -773,11 +773,16 @@ async fn play_flow(session: &mut Session) {
     if send_chunk_batch(session, &batch, 8).await.is_err() {
         return;
     }
+    // `Set Default Spawn Position` carries a `LevelData.RespawnData`:
+    // [dimension: string][packed BlockPos: i64][yaw: f32][pitch: f32].
+    // Capture-verified (play 0x63, 37-byte body for the overworld spawn).
     let mut spawn_w = PacketWriter::new();
+    spawn_w.string("minecraft:overworld");
     let packed =
         ((sx as i64 & 0x3FF_FFFF) << 38) | ((sz as i64 & 0x3FF_FFFF) << 12) | ((sy as i64) & 0xFFF);
     spawn_w.i64(packed);
-    spawn_w.f32(0.0);
+    spawn_w.f32(0.0); // yaw
+    spawn_w.f32(0.0); // pitch
     if session
         .send(pid::SET_DEFAULT_SPAWN, &spawn_w.finish())
         .await
@@ -919,8 +924,14 @@ async fn steady_state(session: &mut Session) {
                                     pz = nz;
                                     let (to_send, to_forget) = player_chunks.update_center(px as i32, pz as i32);
                                     for (fx, fz) in &to_forget {
+                                        // `Forget Level Chunk` carries a ChunkPos,
+                                        // which the codec writes as one packed
+                                        // long (`(x & 0xFFFFFFFF) | (z as u32) << 32`),
+                                        // not two VarInts.
                                         let mut w = PacketWriter::new();
-                                        w.varint(*fx).varint(*fz);
+                                        let packed = (*fx as u32 as i64)
+                                            | ((*fz as u32 as i64) << 32);
+                                        w.i64(packed);
                                         let _ = session.send(pid::FORGET_CHUNK, &w.finish()).await;
                                     }
                                     if !to_send.is_empty() {
