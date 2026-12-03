@@ -207,19 +207,49 @@ async fn full_login_to_spawn_with_keep_alive() {
     // Keep-alive arrives on the short test interval; the reply is
     // validated by the server. The initial chunk burst (batch framing,
     // level chunks, default spawn) is interleaved, so drain until the
-    // keep-alive, validating every chunk packet boundary on the way.
+    // keep-alive, validating the batch framing and every chunk packet
+    // boundary on the way.
     let mut chunks_seen = 0u32;
+    let mut batch_open = false;
+    let mut batch_chunks = 0i32;
     let keep_alive = loop {
         let frame = client.read_frame().await.expect("packet");
         if frame.id == pid::KEEP_ALIVE {
             break frame;
         }
-        if frame.id == pid::LEVEL_CHUNK_WITH_LIGHT {
-            assert_chunk_packet_consumed(&frame.body);
-            chunks_seen += 1;
+        match frame.id {
+            pid::LEVEL_CHUNK_WITH_LIGHT => {
+                assert!(batch_open, "every chunk arrives inside a batch");
+                assert_chunk_packet_consumed(&frame.body);
+                batch_chunks += 1;
+                chunks_seen += 1;
+            }
+            pid::CHUNK_BATCH_START => {
+                assert_eq!(frame.body.len(), 0, "batch start has an empty body");
+                assert!(!batch_open, "batches do not nest");
+                batch_open = true;
+                batch_chunks = 0;
+            }
+            pid::CHUNK_BATCH_FINISHED => {
+                // The body is a VarInt batch size; an empty body is the
+                // bug that crashed the real client.
+                let mut c = PacketCursor::new(&frame.body);
+                let size = c.varint().expect("batch size varint");
+                assert_eq!(c.remaining(), 0, "batch finished body is one VarInt");
+                assert_eq!(size, batch_chunks, "batch size matches chunks sent");
+                assert!(size > 0, "batches are non-empty");
+                batch_open = false;
+                batch_chunks = 0;
+            }
+            _ => {}
         }
     };
     assert!(chunks_seen > 0, "the spawn burst includes chunk packets");
+    assert!(!batch_open, "the last batch is closed");
+    assert_eq!(
+        batch_chunks, 0,
+        "no chunks are left outside a completed batch"
+    );
     client
         .send(pid::KEEP_ALIVE_REPLY, &keep_alive.body)
         .await

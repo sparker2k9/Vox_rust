@@ -34,6 +34,14 @@ path = "src/bin/light_layers.rs"
 name = "light_diff"
 path = "src/bin/light_diff.rs"
 
+[[bin]]
+name = "batch_frames"
+path = "src/bin/batch_frames.rs"
+
+[[bin]]
+name = "batch_probe"
+path = "src/bin/batch_probe.rs"
+
 # Dependencies used by the capture-bot and dump/parse binaries, the shared
 # test-client library, and the integration test targets.
 [dependencies]

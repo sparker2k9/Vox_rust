@@ -770,16 +770,8 @@ async fn play_flow(session: &mut Session) {
     // (`Chunk Batch Received`) is a flow-control hint only; we do not
     // block the tick/keep-alive loop waiting for it — acks and client
     // packets are drained in the steady state below.
-    for (i, (cx, cz)) in batch.iter().enumerate() {
-        if i % 8 == 0 && session.send(pid::CHUNK_BATCH_START, &[]).await.is_err() {
-            return;
-        }
-        send_world_chunk(session, *cx, *cz).await;
-        if ((i + 1) % 8 == 0 || i + 1 == batch.len())
-            && session.send(pid::CHUNK_BATCH_FINISHED, &[]).await.is_err()
-        {
-            return;
-        }
+    if send_chunk_batch(session, &batch, 8).await.is_err() {
+        return;
     }
     let mut spawn_w = PacketWriter::new();
     let packed =
@@ -794,6 +786,38 @@ async fn play_flow(session: &mut Session) {
         return;
     }
     steady_state(session).await;
+}
+
+/// Sends chunk packets wrapped in `Chunk Batch Start`/`Finished` framing.
+///
+/// `Chunk Batch Finished` carries a VarInt batch size: the number of chunk
+/// packets sent since the matching `Chunk Batch Start`. Sending an empty
+/// body makes the client fail to decode the packet and disconnect with
+/// `failed to decode packet 'clientbound/minecraft:chunk_batch_finished'`.
+///
+/// `per_batch` chunks are sent per batch (vanilla paces streaming in small
+/// batches); `usize::MAX` sends everything in a single batch.
+async fn send_chunk_batch(
+    session: &mut Session,
+    chunks: &[(i32, i32)],
+    per_batch: usize,
+) -> std::io::Result<()> {
+    let per_batch = per_batch.max(1);
+    let mut start = 0usize;
+    while start < chunks.len() {
+        let end = (start + per_batch).min(chunks.len());
+        session.send(pid::CHUNK_BATCH_START, &[]).await?;
+        for &(cx, cz) in &chunks[start..end] {
+            send_world_chunk(session, cx, cz).await;
+        }
+        let mut finished = PacketWriter::new();
+        finished.varint((end - start) as i32);
+        session
+            .send(pid::CHUNK_BATCH_FINISHED, &finished.finish())
+            .await?;
+        start = end;
+    }
+    Ok(())
 }
 
 async fn send_world_chunk(session: &mut Session, cx: i32, cz: i32) {
@@ -900,8 +924,8 @@ async fn steady_state(session: &mut Session) {
                                         let _ = session.send(pid::FORGET_CHUNK, &w.finish()).await;
                                     }
                                     if !to_send.is_empty() {
-                                        for (scx, scz) in &to_send {
-                                            send_world_chunk(session, *scx, *scz).await;
+                                        if send_chunk_batch(session, &to_send, usize::MAX).await.is_err() {
+                                            return;
                                         }
                                         tracing::debug!(peer = %session.peer, sent = to_send.len(), forgotten = to_forget.len(), "chunk streaming update");
                                     }
