@@ -54,9 +54,13 @@ impl Player {
     }
 
     /// Applies a mouse delta in pixels (raw, unscaled).
+    ///
+    /// The player's forward is `(-sin yaw, 0, -cos yaw)`, so *positive* yaw
+    /// turns toward -X (left). A rightward mouse motion must therefore
+    /// *decrease* yaw to turn the view right.
     pub fn look(&mut self, delta_x: f64, delta_y: f64) {
         self.yaw = wrap_degrees(
-            self.yaw + delta_x as f32 * MOUSE_SENSITIVITY * 180.0 / std::f32::consts::PI,
+            self.yaw - delta_x as f32 * MOUSE_SENSITIVITY * 180.0 / std::f32::consts::PI,
         );
         self.pitch = (self.pitch
             - delta_y as f32 * MOUSE_SENSITIVITY * 180.0 / std::f32::consts::PI)
@@ -223,6 +227,21 @@ mod tests {
             1.0,
         );
         approx(player.position.y, FLY_VERTICAL);
+    }
+
+    #[test]
+    fn mouse_right_turns_right() {
+        // Forward is (-sin yaw, 0, -cos yaw): positive yaw turns left, so a
+        // rightward mouse motion must decrease yaw.
+        let mut player = Player::new(DVec3::ZERO);
+        player.look(100.0, 0.0);
+        let after_right = player.yaw;
+        assert!(after_right < 0.0, "mouse right must decrease yaw");
+        player.look(-100.0, 0.0);
+        assert!(
+            player.yaw > after_right,
+            "mouse left must increase yaw"
+        );
     }
 
     #[test]

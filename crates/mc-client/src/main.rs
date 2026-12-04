@@ -256,7 +256,12 @@ impl App {
     /// the terrain renders edge-on (invisible).
     fn sync_camera(&mut self) {
         self.camera.position = (self.player.position + DVec3::new(0.0, EYE_HEIGHT, 0.0)).as_vec3();
-        self.camera.yaw = -self.player.yaw.to_radians();
+        // The camera and the player share the same forward convention
+        // (yaw 0 faces -Z, positive yaw turns toward -X), so the camera yaw
+        // must equal the player yaw. Negating it made the rendered view — and
+        // the dig/place ray, which uses player.forward() — point opposite to
+        // movement (W went backward, blocks could not be targeted).
+        self.camera.yaw = self.player.yaw.to_radians();
         self.camera.pitch = self.player.pitch.to_radians();
     }
 
