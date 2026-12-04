@@ -459,67 +459,108 @@ fn skip_tag_payload(data: &[u8], pos: &mut usize, depth: u32) -> Result<(), Stri
     skip_payload_of(data, pos, tag, depth)
 }
 
+/// One item on the skipper's explicit work stack.
+enum SkipItem {
+    /// A payload whose type byte has already been consumed.
+    Payload(u8, u32),
+    /// A compound whose remaining entries still need skipping.
+    Compound(u32),
+    /// A list with `remaining` elements of `elem` left to skip.
+    ListRepeat { elem: u8, remaining: i32, depth: u32 },
+}
+
 /// Skips the payload of a tag whose type byte has already been consumed.
 ///
 /// List elements and compound children are payloads only, so this must not
-/// read another type byte.
+/// read another type byte. The traversal is iterative (explicit heap stack),
+/// so hostile, deeply nested data fails cleanly at the depth limit instead of
+/// overflowing the thread stack.
 fn skip_payload_of(data: &[u8], pos: &mut usize, tag: u8, depth: u32) -> Result<(), String> {
-    if depth > 512 {
-        return Err("nbt: too deeply nested".to_string());
-    }
-    match tag {
-        0 => Ok(()),
-        1 => advance(data, pos, 1),
-        2 => advance(data, pos, 2),
-        3 => advance(data, pos, 4),
-        4 => advance(data, pos, 8),
-        5 => advance(data, pos, 4),
-        6 => advance(data, pos, 8),
-        7 => {
-            let len = read_i32(data, pos)?.max(0) as usize;
-            advance(data, pos, len)
-        }
-        8 => {
-            let len = read_u16(data, pos)? as usize;
-            advance(data, pos, len)
-        }
-        9 => {
-            let element = *data
-                .get(*pos)
-                .ok_or_else(|| "nbt: truncated list".to_string())?;
-            *pos += 1;
-            let count = read_i32(data, pos)?.max(0) as usize;
-            if element == 0 || count == 0 {
-                return Ok(());
+    let mut stack = vec![SkipItem::Payload(tag, depth)];
+    while let Some(item) = stack.pop() {
+        match item {
+            SkipItem::ListRepeat {
+                elem,
+                mut remaining,
+                depth,
+            } => {
+                if remaining <= 0 {
+                    continue;
+                }
+                remaining -= 1;
+                stack.push(SkipItem::ListRepeat {
+                    elem,
+                    remaining,
+                    depth,
+                });
+                stack.push(SkipItem::Payload(elem, depth));
             }
-            for _ in 0..count {
-                skip_payload_of(data, pos, element, depth + 1)?;
-            }
-            Ok(())
-        }
-        10 => loop {
-            let child = *data
-                .get(*pos)
-                .ok_or_else(|| "nbt: truncated compound".to_string())?;
-            if child == 0 {
+            SkipItem::Compound(depth) => {
+                let child = *data
+                    .get(*pos)
+                    .ok_or_else(|| "nbt: truncated compound".to_string())?;
+                if child == 0 {
+                    *pos += 1;
+                    continue;
+                }
                 *pos += 1;
-                return Ok(());
+                let name_len = read_u16(data, pos)? as usize;
+                advance(data, pos, name_len)?;
+                stack.push(SkipItem::Compound(depth));
+                stack.push(SkipItem::Payload(child, depth + 1));
             }
-            *pos += 1;
-            let name_len = read_u16(data, pos)? as usize;
-            advance(data, pos, name_len)?;
-            skip_payload_of(data, pos, child, depth + 1)?;
-        },
-        11 => {
-            let len = read_i32(data, pos)?.max(0) as usize;
-            advance(data, pos, len.saturating_mul(4))
+            SkipItem::Payload(tag, depth) => {
+                if depth > 512 {
+                    return Err("nbt: too deeply nested".to_string());
+                }
+                match tag {
+                    0 => {}
+                    1 => advance(data, pos, 1)?,
+                    2 => advance(data, pos, 2)?,
+                    3 => advance(data, pos, 4)?,
+                    4 => advance(data, pos, 8)?,
+                    5 => advance(data, pos, 4)?,
+                    6 => advance(data, pos, 8)?,
+                    7 => {
+                        let len = read_i32(data, pos)?.max(0) as usize;
+                        advance(data, pos, len)?;
+                    }
+                    8 => {
+                        let len = read_u16(data, pos)? as usize;
+                        advance(data, pos, len)?;
+                    }
+                    9 => {
+                        let element = *data
+                            .get(*pos)
+                            .ok_or_else(|| "nbt: truncated list".to_string())?;
+                        *pos += 1;
+                        let count = read_i32(data, pos)?.max(0) as usize;
+                        if element == 0 || count == 0 {
+                            continue;
+                        }
+                        stack.push(SkipItem::ListRepeat {
+                            elem: element,
+                            remaining: count as i32,
+                            depth: depth + 1,
+                        });
+                    }
+                    10 => {
+                        stack.push(SkipItem::Compound(depth));
+                    }
+                    11 => {
+                        let len = read_i32(data, pos)?.max(0) as usize;
+                        advance(data, pos, len.saturating_mul(4))?;
+                    }
+                    12 => {
+                        let len = read_i32(data, pos)?.max(0) as usize;
+                        advance(data, pos, len.saturating_mul(8))?;
+                    }
+                    other => return Err(format!("nbt: unknown tag {other}")),
+                }
+            }
         }
-        12 => {
-            let len = read_i32(data, pos)?.max(0) as usize;
-            advance(data, pos, len.saturating_mul(8))
-        }
-        other => Err(format!("nbt: unknown tag {other}")),
     }
+    Ok(())
 }
 
 fn advance(data: &[u8], pos: &mut usize, n: usize) -> Result<(), String> {
