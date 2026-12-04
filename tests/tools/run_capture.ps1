@@ -19,44 +19,64 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = Split-Path -Parent $PSScriptRoot  # tests/tools -> repo root
+. (Join-Path $PSScriptRoot '..\..\scripts\common.ps1')
+$repo = Get-RepoRoot
 $exe = Join-Path $repo "target\release"
 
-if (-not (Test-Path (Join-Path $exe "mc-capture.exe"))) {
-    throw "mc-capture.exe missing; run: cargo build --release -p mc-capture -p horizon-tests"
-}
-if (-not (Test-Path (Join-Path $exe "capture-bot.exe"))) {
-    throw "capture-bot.exe missing; run: cargo build --release -p horizon-tests --bin capture-bot"
-}
+Assert-FileExists (Join-Path $exe "mc-capture.exe") "run: cargo build --release -p mc-capture -p horizon-tests"
+Assert-FileExists (Join-Path $exe "capture-bot.exe") "run: cargo build --release -p horizon-tests --bin capture-bot"
 
-# 1. Vanilla server (script blocks until stopped; run it as a job).
+# 1. Vanilla server (prepare the sandbox, then run it with output to a log
+#    file we can poll — piping through Out-String would buffer everything
+#    until the process exits and the readiness poll would never fire).
 $prep = Join-Path $repo "tests\tools\start_vanilla_sandbox.ps1"
 if ($AcceptEula) {
     powershell -NoProfile -ExecutionPolicy Bypass -File $prep -AcceptEula -SandboxDir $SandboxDir -Port $VanillaPort -NoStart
 } else {
     powershell -NoProfile -ExecutionPolicy Bypass -File $prep -SandboxDir $SandboxDir -Port $VanillaPort -NoStart
 }
-$serverJob = Start-Job -ScriptBlock {
-    param($dir, $port)
-    Set-Location $dir
-    java -jar server.jar --nogui 2>&1 | Out-String
-} -ArgumentList $SandboxDir, $VanillaPort
+
+# Resolve the REAL java.exe: the PATH `java` may be a shim that spawns the
+# JVM as a child, which breaks HasExited/Stop-Process tracking.
+$javaExe = (Get-Command java -ErrorAction Stop).Source
+if ($javaExe -like "*javapath*") {
+    $real = Get-ChildItem "C:\Program Files\Java" -Recurse -Filter "java.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if ($real) { $javaExe = $real }
+}
+
+$serverLog = Join-Path $SandboxDir "logs\capture-server.log"
+$serverErr = Join-Path $SandboxDir "logs\capture-server.err.log"
+Remove-Item $serverLog, $serverErr -Force -ErrorAction SilentlyContinue
+$server = Start-Process -FilePath $javaExe -ArgumentList "-jar", "server.jar", "--nogui" `
+    -WorkingDirectory $SandboxDir -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
+$proxy = $null
 try {
-    # Wait for the vanilla server to finish starting.
-    $deadline = (Get-Date).AddSeconds(120)
+    # Wait for the vanilla server to finish starting (poll the log file).
+    $deadline = (Get-Date).AddSeconds(180)
+    $ready = $false
     do {
         Start-Sleep -Milliseconds 500
-        $log = Receive-Job $serverJob -Keep -ErrorAction SilentlyContinue
-        $ready = ($log -join "`n") -match "Done \("
+        if ($server.HasExited) {
+            $tail = if (Test-Path $serverLog) { (Get-Content $serverLog -Tail 20 -ErrorAction SilentlyContinue) -join "`n" } else { "" }
+            $err = if (Test-Path $serverErr) { (Get-Content $serverErr -Tail 20 -ErrorAction SilentlyContinue) -join "`n" } else { "" }
+            throw "vanilla server exited during startup (exit $($server.ExitCode)).`n$tail`n$err"
+        }
+        if (Test-Path $serverLog) {
+            $log = Get-Content $serverLog -Raw -ErrorAction SilentlyContinue
+            $ready = ($log -match "Done \(")
+        }
     } until ($ready -or (Get-Date) -gt $deadline)
-    if (-not $ready) { throw "vanilla server did not report Done within 120s" }
+    if (-not $ready) { throw "vanilla server did not report Done within 180s (log: $serverLog)" }
     Write-Host "[run_capture] vanilla server ready on port $VanillaPort"
 
     # 2. Proxy.
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $capture = Join-Path $repo "captures\capture-$stamp.jsonl"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $capture) | Out-Null
     $proxy = Start-Process -FilePath (Join-Path $exe "mc-capture.exe") `
-        -ArgumentList "proxy", "--listen", "127.0.0.1:$ProxyPort", "--server", "127.0.0.1:$VanillaPort", "--out", $capture, "--label", $Label `
+        -ArgumentList "proxy", "--listen", "127.0.0.1:$ProxyPort", "--server", "127.0.0.1:$VanillaPort", "--out", ('"' + $capture + '"'), "--label", ('"' + $Label + '"') `
         -PassThru -NoNewWindow -RedirectStandardError (Join-Path $repo "captures\proxy-$stamp.log")
     Start-Sleep -Seconds 1
 
@@ -65,8 +85,10 @@ try {
     & (Join-Path $exe "capture-bot.exe") --server "127.0.0.1:$ProxyPort" --name HorizonBot --duration-secs $BotSeconds
 } finally {
     if ($proxy -and -not $proxy.HasExited) { Stop-Process -Id $proxy.Id -Force -ErrorAction SilentlyContinue }
-    Stop-Job $serverJob -ErrorAction SilentlyContinue
-    Remove-Job $serverJob -Force -ErrorAction SilentlyContinue
+    if ($server -and -not $server.HasExited) {
+        Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+        $server.WaitForExit(10000) | Out-Null
+    }
 }
 
 # 4. Extract the runtime cache.

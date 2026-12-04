@@ -20,6 +20,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot '..\..\scripts\common.ps1')
 $MinecraftDir = "$env:APPDATA\.minecraft"
 $VersionId = "26.3"
 $VersionJsonUrl = "https://piston-meta.mojang.com/v1/packages/754b6bcf687e94523b96959bb4b55345144b4c70/26.3.json"
@@ -58,9 +59,9 @@ if (-not (Test-Path $serverJar)) {
 if ($AcceptEula) {
     Set-Content -Path (Join-Path $SandboxDir "eula.txt") `
         -Value "# Accepted by the user for the Horizon capture sandbox.`neula=true" -Encoding ASCII
-    Write-Host "EULA accepted for sandbox $SandboxDir only."
+    Write-Host "EULA accepted for sandbox $SandboxDir only (https://aka.ms/MinecraftEULA)."
 } elseif (-not (Test-Path (Join-Path $SandboxDir "eula.txt"))) {
-    Write-Warning "EULA not accepted: pass -AcceptEula or the server will exit immediately."
+    throw "the Minecraft EULA has not been accepted for the capture sandbox. Review it at https://aka.ms/MinecraftEULA and re-run with the explicit -AcceptEula flag to accept it for this sandbox only."
 }
 
 # 4. server.properties: offline mode, void superflat, spare port.
@@ -69,7 +70,7 @@ online-mode=false
 server-port=$Port
 gamemode=creative
 level-name=voidworld
-level-type=minecraft\:superflat
+level-type=minecraft\:flat
 generator-settings={"layers":[],"biome":"minecraft:the_void"}
 generate-structures=false
 view-distance=5
@@ -87,7 +88,15 @@ $java = (Get-Command java -ErrorAction SilentlyContinue).Source
 if (-not $java) {
     throw "java not found on PATH; JDK 25+ is required to run the vanilla 26.3 server jar."
 }
-$javaVersionLine = (& $java -version 2>&1 | Select-Object -First 1)
+# `java -version` writes to stderr. With $ErrorActionPreference = 'Stop'
+# (set at the top of this script) PowerShell 5.1 turns that stderr into a
+# terminating NativeCommandError, so capture it with Continue locally.
+$javaVersionLine = (& {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { (& $java -version 2>&1 | Select-Object -First 1) }
+    finally { $ErrorActionPreference = $prev }
+})
 Write-Host "Using java: $java ($javaVersionLine)"
 
 if ($NoStart) {
@@ -98,7 +107,12 @@ if ($NoStart) {
 Write-Host "Starting vanilla server on port $Port ..."
 Push-Location $SandboxDir
 try {
-    & $java -jar $serverJar --nogui
+    # The vanilla server logs to stderr; keep PowerShell from turning that
+    # into a terminating error under 'Stop'.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $java -jar $serverJar --nogui }
+    finally { $ErrorActionPreference = $prev }
 } finally {
     Pop-Location
 }

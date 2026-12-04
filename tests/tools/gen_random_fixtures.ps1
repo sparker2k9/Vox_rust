@@ -18,6 +18,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot '..\..\scripts\common.ps1')
 
 $MULT = [bigint]25214903917          # 0x5DEECE66D
 $ADD = [bigint]11                    # 0xB

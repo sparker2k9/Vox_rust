@@ -13,7 +13,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot '..\..\scripts\common.ps1')
+$repo = Get-RepoRoot
 $referenceDir = Join-Path $repo "reference"
 $worldDir = Join-Path $SandboxDir $LevelName
 
@@ -80,8 +81,11 @@ for ($attempt = 1; $attempt -le $maxAttempts -and -not $stoppedCleanly; $attempt
                 break
             }
             if (Test-Path $logFile) {
-                $tail = Get-Content $logFile -Tail 5 -ErrorAction SilentlyContinue
-                if (($tail -join "`n") -match "Done \(") { $done = $true; break }
+                # Read the whole file: -Tail on a file another process is
+                # actively writing can return a partial/empty window and
+                # miss the "Done (" line.
+                $log = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+                if ($log -match "Done \(") { $done = $true; break }
             }
             Start-Sleep -Milliseconds 500
         }
@@ -162,12 +166,17 @@ for ($attempt = 1; $attempt -le $maxAttempts -and -not $stoppedCleanly; $attempt
 }
 if (-not $stoppedCleanly) { throw "could not generate the reference world in $maxAttempts attempts" }
 
-if (-not (Test-Path (Join-Path $worldDir "region"))) {
-    throw "no region folder was generated at $worldDir"
+# 26.3 uses a dimensions/ layout; older worlds put region/ at the root.
+$regionDir = Join-Path $worldDir "region"
+if (-not (Test-Path $regionDir)) {
+    $regionDir = Join-Path $worldDir "dimensions\minecraft\overworld\region"
+}
+if (-not (Test-Path $regionDir)) {
+    throw "no region folder was generated under $worldDir (looked in 'region' and 'dimensions\minecraft\overworld\region')"
 }
 
 # Copy into the repo (git-ignored).
 New-Item -ItemType Directory -Force -Path $referenceDir | Out-Null
 Copy-Item $worldDir (Join-Path $referenceDir "world") -Recurse -Force
 Write-Host "[refworld] reference world copied to $(Join-Path $referenceDir 'world')"
-Get-ChildItem (Join-Path $referenceDir "world\region") | Select-Object Name, Length
+Get-ChildItem $regionDir | Select-Object Name, Length
