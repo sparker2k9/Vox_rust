@@ -40,6 +40,9 @@ use meshpool::MeshPool;
 use net::{NetCommand, NetEvent, NetHandle};
 use player::{Keys, Player};
 
+/// Eye height above the player's feet, matching the server's reach checks.
+const EYE_HEIGHT: f64 = 1.62;
+
 const USAGE: &str = "\
 horizon-client — first-person client for the Horizon server (Milestone C1)
 
@@ -234,8 +237,12 @@ impl App {
     }
 
     /// Rebuilds the camera from the player each frame.
+    ///
+    /// The player position is the feet; the camera rides at eye height, so
+    /// without the offset the view sits exactly on the ground surface and
+    /// the terrain renders edge-on (invisible).
     fn sync_camera(&mut self) {
-        self.camera.position = self.player.position.as_vec3();
+        self.camera.position = (self.player.position + DVec3::new(0.0, EYE_HEIGHT, 0.0)).as_vec3();
         self.camera.yaw = -self.player.yaw.to_radians();
         self.camera.pitch = self.player.pitch.to_radians();
     }
@@ -314,6 +321,9 @@ impl App {
     /// chunk arrives first.
     fn adopt_chunk(&mut self, chunk: Arc<ClientChunk>) {
         let key = (chunk.x, chunk.z);
+        if self.world.is_empty() {
+            tracing::info!(x = key.0, z = key.1, "first chunk adopted");
+        }
         self.world.insert_shared(chunk);
         self.mark_dirty(key.0, key.1);
         self.mark_dirty(key.0 - 1, key.1);
@@ -336,6 +346,12 @@ impl App {
         );
         self.player
             .teleport(DVec3::new(sync.x, sync.y, sync.z), sync.yaw, sync.pitch);
+        tracing::info!(
+            x = sync.x,
+            y = sync.y,
+            z = sync.z,
+            "player position adopted"
+        );
         if let Some(net) = &self.net {
             net.send(NetCommand::ConfirmTeleport(Box::new(sync)));
         }
@@ -368,6 +384,14 @@ impl App {
             return;
         };
         for (key, mesh) in ready {
+            if self.meshed_total == 0 {
+                tracing::info!(
+                    x = key.0,
+                    z = key.1,
+                    quads = mesh.quad_count(),
+                    "first mesh uploaded"
+                );
+            }
             renderer.upload_mesh(key, &mesh);
             self.meshed_total += 1;
         }
@@ -397,7 +421,7 @@ impl App {
     /// Casts a ray from the eye along the view direction for the selection
     /// outline, dig and place.
     fn targeted_block(&self) -> Option<mc_render::RayHit> {
-        let eye = self.player.position + DVec3::new(0.0, 1.62, 0.0);
+        let eye = self.player.position + DVec3::new(0.0, EYE_HEIGHT, 0.0);
         mc_render::raycast::cast(
             &self.table,
             |x, y, z| self.world.block(x, y, z),
