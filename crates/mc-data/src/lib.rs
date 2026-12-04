@@ -78,49 +78,47 @@ impl DataRegistry {
     /// tests and fallback paths where the data-generator reports are
     /// unavailable.
     pub fn minimal() -> DataRegistry {
-        let states = vec![
-            StateEntry {
-                block: "minecraft:air".to_string(),
-                properties: None,
-            },
-            StateEntry {
-                block: "minecraft:stone".to_string(),
-                properties: None,
-            },
+        // Air plus the four blocks the built-in generators need, so a
+        // checkout without the data-generator reports can still open a
+        // world and run the test suite. Ids are compact (position == id);
+        // tests that assert real 26.3 ids skip when the reports are absent.
+        let names = [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:bedrock",
+            "minecraft:dirt",
+            "minecraft:grass_block",
         ];
+        let states: Vec<StateEntry> = names
+            .iter()
+            .map(|name| StateEntry {
+                block: (*name).to_string(),
+                properties: None,
+            })
+            .collect();
         let mut state_lookup = HashMap::new();
-        state_lookup.insert(lookup_key("minecraft:air", None), 0);
-        state_lookup.insert(lookup_key("minecraft:stone", None), 1);
-        let blocks = HashMap::from([
-            (
-                "minecraft:air".to_string(),
+        let mut blocks = HashMap::new();
+        let mut blocks_by_registry_id = HashMap::new();
+        for (id, name) in names.iter().enumerate() {
+            let id = id as i32;
+            state_lookup.insert(lookup_key(name, None), id);
+            blocks.insert(
+                (*name).to_string(),
                 BlockEntry {
-                    name: "minecraft:air".to_string(),
-                    registry_id: 0,
-                    default_state: 0,
-                    state_range: (0, 0),
+                    name: (*name).to_string(),
+                    registry_id: id,
+                    default_state: id,
+                    state_range: (id, id),
                     property_values: vec![],
                 },
-            ),
-            (
-                "minecraft:stone".to_string(),
-                BlockEntry {
-                    name: "minecraft:stone".to_string(),
-                    registry_id: 1,
-                    default_state: 1,
-                    state_range: (1, 1),
-                    property_values: vec![],
-                },
-            ),
-        ]);
+            );
+            blocks_by_registry_id.insert(id, (*name).to_string());
+        }
         DataRegistry {
             states,
             blocks,
             state_lookup,
-            blocks_by_registry_id: HashMap::from([
-                (0, "minecraft:air".to_string()),
-                (1, "minecraft:stone".to_string()),
-            ]),
+            blocks_by_registry_id,
             items_by_id: HashMap::new(),
             items_by_name: HashMap::new(),
             block_items: vec![],

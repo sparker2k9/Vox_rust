@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The game-data rule is cheap, so it runs first and fails fast.
+  game-data:
+    name: No Mojang-derived game data
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every tracked file
+        shell: pwsh
+        run: |
+          $files = @(git ls-files)
+          Write-Host "checking $($files.Count) tracked file(s)"
+          ./scripts/check-game-data.ps1 @files
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  build:
+    name: fmt, clippy, tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable, with clippy + rustfmt)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+          rustup default stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Format
+        shell: pwsh
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Test
+        shell: pwsh
+        run: |
+          # Tests that need the game (jars, captures, reference world, reports)
+          # print "skipping: ..." and pass when the data is absent, so this
+          # job is green on a fresh checkout. Run scripts/setup.ps1 locally to
+          # exercise them.
+          cargo test --workspace

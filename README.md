@@ -1,131 +1,86 @@
 # Horizon
 
-A from-scratch reimplementation of the Minecraft: Java Edition server in
-Rust, targeting one-to-one vanilla parity, built and verified in small
-milestones.
+A clean-room **Rust** reimplementation of a Minecraft Java **26.3**
+(protocol **777**) server and client.
 
-## Status
+Horizon is written from the protocol specification and from observations of
+the user's own vanilla install. It contains **no Mojang code, assets, data
+or captured packets**.
 
-* **Milestone 1 — server-list ping**: the vanilla client shows the server
-  as online with a custom MOTD, `0/20` players, and the version name and
-  protocol number read from the installed game.
-* **Milestone 2 — login, configuration, void world**: the real vanilla
-  26.3 client can log in (offline mode), complete the configuration
-  handshake (registry data, tags, feature flags, known packs), and stand
-  in an empty void world with keep-alives and clean disconnects.
+## What is here
 
-| Crate           | Contents                                                                     |
-| --------------- | ---------------------------------------------------------------------------- |
-| `mc-core`       | Bit-exact `java.util.Random`, MD5/offline UUIDs, VarInt/VarLong, UUID helper |
-| `mc-nbt`        | NBT reader/writer: all 13 tag types, gzip/zlib, network NBT, modified UTF-8  |
-| `mc-protocol`   | Framing (incl. compression), handshake/login/configuration/play packets, version discovery |
-| `mc-server`     | Tokio server: status ping, login → configuration → play state machine        |
-| `mc-capture`    | Dev tool: packet-capture proxy, capture summarizer, cache extractor          |
+| Crate | Role |
+| --- | --- |
+| `mc-core` | varints, primitives, shared helpers |
+| `mc-nbt` | NBT read/write |
+| `mc-protocol` | framing, compression, handshake/status/login/configuration/play codecs, version discovery |
+| `mc-data` | block-state palette and registries from data-generator reports |
+| `mc-world` | paletted storage, chunks, Anvil, world, generator, light, network encoding |
+| `mc-server` | the game server |
+| `mc-capture` | local proxy and extractor used to observe a vanilla exchange |
+| `mc-client-net` | the client's login/configuration/play state machine |
+| `mc-client-world` | client-side chunk decode, block updates, voxel raycast |
+| `mc-render` | wgpu renderer: mesher, atlas, camera, overlay |
+| `mc-client` | the windowed client |
+| `tests/horizon-tests` | integration and differential tests |
 
-## Build and run
+## Requirements
 
-```sh
-cargo build --release
+- Git, Rust stable (`clippy`, `rustfmt`), MSVC Build Tools, JDK 25+
+- Minecraft Java **26.3** installed from the official launcher
+
+Full instructions: [`docs/SETUP.md`](docs/SETUP.md).
+
+## Quick start
+
+```powershell
+git clone https://github.com/sparker2k9/Vox_rust.git
+cd Vox_rust
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+Then, in two terminals:
+
+```powershell
 cargo run --release -p mc-server
+cargo run --release -p mc-client
 ```
 
-Options come from `server.toml` (committed, documented) and CLI flags
-which override it:
+## The no-Mojang-files policy
+
+**This repository must never contain anything derived from Minecraft**:
+no jars, no `assets/` trees, no textures, no `level.dat`, no region
+(`.mca`) files, no captured packet logs, no generated reports, no
+reference world.
+
+All such data is generated locally into git-ignored folders:
 
 ```
---port <N>             --bind <ADDR>          --motd <TEXT>
---max-players <N>      --view-distance <N>    --gamemode <0|1|2|3>
---online-mode <BOOL>   --compression-threshold <N>
---version-id <ID>      --minecraft-dir <DIR>  --cache-dir <DIR>
+cache/       data-generator reports and captured exchanges
+captures/    raw captured packet logs
+reference/   vanilla reference world (region files)
+world/       server runtime world output
 ```
 
-### Requirements at startup (strict, by design)
+`scripts/setup.ps1` recreates every one of them. `scripts/check-game-data.ps1`
+enforces the rule as a `pre-commit` hook and as a CI step.
 
-1. **Vanilla `versions/26.3/`** in the Minecraft directory
-   (`%APPDATA%\.minecraft` by default; `--minecraft-dir` or
-   `HORIZON_MINECRAFT_DIR` to override): `26.3.json` and `26.3.jar` must
-   exist and the jar's embedded `version.json` must carry the protocol
-   number. Fabric/modded profiles are never read.
-2. **Capture cache** at `cache/vanilla/` (git-ignored): registry data,
-   tags, and the void-chunk join sequence replayed from a capture of your
-   own vanilla server. Generate it once with
-   `powershell -File tests/tools/run_capture.ps1 -AcceptEula` — this
-   downloads the official vanilla 26.3 server jar (sha1-verified from
-   Mojang's manifest) into a scratch sandbox at `%TEMP%\horizon-vanilla`,
-   runs it in offline mode, and captures a headless login-to-spawn
-   session through `mc-capture`. Requires a JDK on PATH (JDK 25+).
+## Development
 
-If the game files are missing the server fails with a clear error naming
-the path it checked. `online-mode = true` is an explicit, logged TODO:
-logins are rejected with a clear message.
-
-### Joining with the real 26.3 client (manual verification)
-
-1. Start the server: `cargo run --release -p mc-server`.
-2. Launch the vanilla 26.3 client (the `26.3` profile, not a Fabric one).
-3. Multiplayer → Add Server → address `localhost` → the list shows it
-   **online** with the MOTD, `0/20`, version `26.3`.
-4. Join. Offline mode needs no account action (the client may show the
-   "insecure server" notice — expected for `online-mode=false`).
-5. You spawn in creative mode hovering over the void: double-tap space to
-   fly around. The server keeps you connected (keep-alives every 15 s,
-   30 s timeout); `disconnect` / timeouts are handled cleanly.
-
-## No-Mojang-files policy
-
-Nothing from the game distribution — code, assets, data, registries — is
-committed. Everything game-specific is read at runtime from the user's
-own installation (version JSON/jar) or captured from the user's own
-vanilla server into git-ignored directories (`captures/`, `cache/`).
-The official server jar download in the capture script fetches from
-Mojang's official CDN with sha1 verification, like the launcher does,
-and stays in the scratch sandbox.
-
-## Testing
-
-```sh
-cargo test --workspace
+```powershell
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
+cargo test --workspace
+cargo build --release
 ```
 
-* **Random parity**: committed fixtures from an independent BigInteger
-  reference script, plus a live differential against real Java
-  (`tests/java/GenRandomFixtures.java`, runs when a JDK is on PATH).
-* **NBT**: byte-level fixtures, round-trips, hostile-input checks.
-* **Protocol**: framing (incl. compression), handshake/login/config/play
-  codecs; the play Login codec re-encodes the captured packet
-  byte-for-byte.
-* **Server integration** (`tests/horizon-tests`): scripted clients drive
-  login → configuration → play against the real tokio server — packet
-  order, keep-alive validation, kicks, concurrent players — using a
-  synthetic cache so `cargo test` is hermetic; a conditional test runs
-  the same flow against the real capture cache when present.
-* **Robustness**: malformed/truncated/oversized packets, garbage and
-  fuzzed streams, stalling and mid-state disconnects — the server never
-  panics and stays healthy for later clients.
-* **Differential**: `docs/m2-differences.md` documents every intentional
-  difference from the vanilla capture and every layout not
-  capture-confirmed.
+Tests that need game data print `skipping: ...` and pass when the data is
+absent.
 
-## Dependencies (and why)
+## Disclaimer
 
-* `tokio` — async TCP server (requested).
-* `flate2` — gzip/zlib for NBT, zlib packet compression, deflate for
-  reading `version.json` out of the client jar; pure-Rust backend.
-* `serde_json` — version JSON, capture cache files, status response
-  (`preserve_order` for byte-stable output).
-* `tracing` / `tracing-subscriber` — structured server logging (state
-  transitions, unhandled packets with id + hex), as requested.
-
-Everything else (VarInt/VarLong, UUID, MD5, the ZIP central-directory
-reader, CRC-32, modified UTF-8, the server.toml subset) is implemented
-in-tree.
-
-## Roadmap
-
-* **Milestone 3 (recommended next)**: world foundation — block states and
-  the global palette, chunk storage, reading/writing Anvil region files,
-  a from-scratch chunk encoder to replace the replayed chunks, and
-  player block interaction in the void world.
-* **Later**: entity simulation, inventory, commands, online mode.
+Horizon is an independent, clean-room project. It is **not affiliated
+with, endorsed by, or sponsored by Mojang Studios or Microsoft**. Minecraft
+is a trademark of Mojang Studios. No Mojang code, assets or data are
+distributed with this repository; users supply their own legitimately
+obtained installation for local generation.

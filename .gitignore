@@ -22,7 +22,9 @@ session.lock
 
 # Local tooling scratch space.
 /tmp/
+/logs/
 *.log
+*.log.gz
 *.tmp
 
 # Editor and OS noise.
