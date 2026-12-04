@@ -10,18 +10,13 @@
       2. the MSVC linker (link.exe) and LIB/INCLUDE are only set by vcvars.
 
     This wrapper fixes both for the current process and then runs cargo,
-    so you do not need a Visual Studio developer shell.
+    so you do not need a Visual Studio developer shell. All arguments are
+    forwarded to cargo unchanged.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\dev.ps1 run --release -p mc-client
     powershell -ExecutionPolicy Bypass -File scripts\dev.ps1 test --workspace --release
 #>
-[CmdletBinding()]
-param(
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$CargoArgs
-)
-
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 $repo = Get-RepoRoot
@@ -39,10 +34,10 @@ if (-not (Get-Command link.exe -ErrorAction SilentlyContinue) -or -not $env:LIB)
     }
 }
 
-# 3. Run cargo from the repo root, forwarding all arguments.
+# 3. Run cargo from the repo root, forwarding all arguments unchanged.
 Push-Location $repo
 try {
-    & cargo @CargoArgs
+    & cargo @args
     exit $LASTEXITCODE
 }
 finally {
