@@ -89,10 +89,56 @@ pub fn enumerate(
                 .unwrap_or(true)
         })
         .map(|adapter| {
-            let report = AdapterReport::from_info(&adapter.get_info());
+            let mut report = AdapterReport::from_info(&adapter.get_info());
+            if report.driver_info.is_empty() {
+                report.driver_info = driver_info(&report).unwrap_or_default();
+            }
             Candidate { adapter, report }
         })
         .collect()
+}
+
+/// Best-effort driver description for an adapter.
+///
+/// wgpu's D3D12 backend leaves `AdapterInfo::driver_info` empty, so on
+/// Windows we query DXGI for the matching adapter and report its description
+/// and vendor/device ids.
+fn driver_info(report: &AdapterReport) -> Option<String> {
+    #[cfg(windows)]
+    {
+        dxgi_driver_info(&report.name).or_else(|| {
+            Some(format!("{} ({:?})", report.name, report.backend))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = report;
+        None
+    }
+}
+
+#[cfg(windows)]
+fn dxgi_driver_info(name: &str) -> Option<String> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let mut index = 0u32;
+        loop {
+            let adapter = factory.EnumAdapters1(index).ok()?;
+            index += 1;
+            let desc = adapter.GetDesc1().ok()?;
+            let description = String::from_utf16_lossy(&desc.Description);
+            if description == name {
+                return Some(format!(
+                    "{description} (vendor {:#06x}, device {:#06x})",
+                    desc.VendorId, desc.DeviceId
+                ));
+            }
+        }
+    }
 }
 
 /// Logs every candidate at INFO so a run shows exactly what was available.

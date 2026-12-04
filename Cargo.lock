@@ -844,6 +844,7 @@ dependencies = [
  "pollster",
  "tracing",
  "wgpu",
+ "windows",
  "winit",
 ]
 
