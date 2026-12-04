@@ -116,17 +116,28 @@ absent, so a fresh clone without `setup.ps1` still gives a green suite.
 
 ## 4. Run the server and the client
 
+Use `scripts/dev.ps1` to run cargo from a **normal** PowerShell window. It
+puts the rustup shims first (so the MSVC toolchain is used, not a shadowing
+GNU one) and loads the MSVC build environment (link.exe, LIB, INCLUDE) via
+vcvars, so you do not need a Visual Studio developer shell:
+
 Terminal 1 — the server (default port 25565, flat world, creative):
 
 ```powershell
-cargo run --release -p mc-server
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1 run --release -p mc-server
 ```
 
 Terminal 2 — the client:
 
 ```powershell
-cargo run --release -p mc-client
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1 run --release -p mc-client
 ```
+
+> Do **not** run a bare `cargo run` in a normal window on a machine where a
+> GNU Rust toolchain is ahead of `%USERPROFILE%\.cargo\bin` on PATH: it builds
+> a GNU wgpu binary that crashes with `STATUS_ACCESS_VIOLATION` at load. If you
+> prefer, open a "Developer PowerShell for VS 18 BuildTools" and run `cargo run`
+> there instead.
 
 Useful client flags:
 
@@ -182,6 +193,7 @@ powershell -File scripts\check-game-data.ps1 path1 path2   # explicit paths
 | `link.exe not found` | MSVC build tools missing | install them, reboot |
 | `the MSVC toolchain is required, but rustc reports a different host` | a GNU `rustc`/`cargo` is first on PATH, or the default toolchain is GNU | `rustup default stable-x86_64-pc-windows-msvc`, then move `%USERPROFILE%\.cargo\bin` to the front of PATH (or remove the GNU entry, or `rustup toolchain uninstall stable-x86_64-pc-windows-gnu`) |
 | `a non-rustup Rust may be shadowing rustup` | a `cargo.exe`/`rustc.exe` outside `%USERPROFILE%\.cargo\bin` is earlier on PATH | move `%USERPROFILE%\.cargo\bin` to the front of PATH, or remove the other entry |
+| client exits with `STATUS_ACCESS_VIOLATION` (0xc0000005) | a GNU `cargo`/`rustc` (ahead of the rustup shims on PATH) built a GNU wgpu binary that crashes at load | run via `powershell -File scripts\dev.ps1 run --release -p mc-client`, or use a VS developer shell |
 | `mc-capture.exe missing` even though `target\release\mc-capture.exe` exists | a script hand-counted `Split-Path` levels and looked in `tests\` | fixed: all scripts resolve the repo root via `scripts\common.ps1` (`git rev-parse --show-toplevel` with a `Cargo.toml` walk-up fallback) |
 | `the capture stage failed` / EULA message | the Minecraft EULA was not accepted | review <https://aka.ms/MinecraftEULA> and re-run with `-AcceptEula` |
 | `vanilla 26.3 is not installed` | launcher install missing | install 26.3 in the launcher |
