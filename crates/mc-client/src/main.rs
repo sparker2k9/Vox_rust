@@ -105,6 +105,8 @@ struct App {
     fps: f32,
     last_sent_tick: Instant,
     meshed_total: u64,
+    app_start: Instant,
+    first_frame_logged: bool,
 }
 
 impl App {
@@ -155,11 +157,14 @@ impl App {
             fps: 0.0,
             last_sent_tick: Instant::now(),
             meshed_total: 0,
+            app_start: Instant::now(),
+            first_frame_logged: false,
         }
     }
 
     /// Builds the wgpu renderer for a freshly created window.
     fn build_renderer(&mut self, window: Arc<Window>) -> Result<(), String> {
+        let t0 = Instant::now();
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -170,6 +175,7 @@ impl App {
         let surface = instance
             .create_surface(Arc::clone(&window))
             .map_err(|e| format!("cannot create a drawing surface: {e}"))?;
+        tracing::info!(elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0, "surface created");
         let selection = match &self.adapter {
             Some(name) => mc_render::adapter::Selection::ByName(name.clone()),
             None => mc_render::adapter::Selection::PreferHardware,
@@ -182,6 +188,7 @@ impl App {
             device_type = ?report.device_type,
             driver = %report.driver_info,
             software = report.is_software,
+            elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0,
             "GPU adapter selected"
         );
         if report.is_software {
@@ -199,6 +206,7 @@ impl App {
             trace: wgpu::Trace::Off,
         }))
         .map_err(|e| format!("cannot create a GPU device: {e}"))?;
+        tracing::info!(elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0, "GPU device created");
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -224,7 +232,13 @@ impl App {
                 present_mode,
             },
         );
-        tracing::info!(width, height, ?format, "renderer ready");
+        tracing::info!(
+            width,
+            height,
+            ?format,
+            elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0,
+            "renderer ready (pipelines created)"
+        );
         self.camera.set_aspect(width as f32 / height as f32);
         self.renderer = Some(renderer);
         Ok(())
@@ -564,6 +578,13 @@ impl App {
             renderer.prepare_overlay(&[" ".to_string()]);
         }
         renderer.render();
+        if !self.first_frame_logged {
+            self.first_frame_logged = true;
+            tracing::info!(
+                elapsed_ms = self.app_start.elapsed().as_secs_f64() * 1000.0,
+                "first frame drawn"
+            );
+        }
     }
 
     /// Advances the fixed-rate ticker by the elapsed time.
@@ -643,6 +664,13 @@ impl ApplicationHandler for App {
         self.window = Some(window);
         self.last_frame = Instant::now();
         self.request_lock();
+        // Adopt any chunks that arrived while the window/renderer were being
+        // created, so the first frame has geometry and the queued network
+        // events are not all processed in one long first draw.
+        let events: Vec<NetEvent> = self.events.try_iter().collect();
+        for event in events {
+            self.handle_net_event(event);
+        }
     }
 
     fn window_event(
@@ -886,12 +914,14 @@ fn run() -> Result<(), String> {
     }
     let mut block_names: Vec<String> = registry.blocks.keys().cloned().collect();
     block_names.sort();
+    let atlas_start = Instant::now();
     let atlas = Atlas::load_from_jar(&jar, &block_names)?;
     tracing::info!(
+        elapsed_ms = atlas_start.elapsed().as_secs_f64() * 1000.0,
         tiles = atlas.len(),
         width = atlas.width,
         height = atlas.height,
-        "texture atlas built"
+        "texture atlas built (load + mip generation)"
     );
     let table = BlockTable::from_registry(&registry);
     let total_states = registry.state_count();
