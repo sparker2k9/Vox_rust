@@ -454,33 +454,51 @@ impl Renderer {
 
     /// The scene bind group, created on first use.
     ///
-    /// It is built lazily rather than in `new()` because some drivers
-    /// (notably the WARP software adapter) hand back a zeroed buffer view
-    /// for a bind group created before the uniform buffer has been
-    /// written; creating it after the first `set_camera` avoids that.
+    /// Note: a wgpu bind group stores a *handle* to the uniform buffer, not a
+    /// snapshot of its bytes, and queue writes are ordered, so creating this
+    /// before or after `set_camera` cannot change what the shader reads. The
+    /// lazy creation here is therefore not a correctness fix (see
+    /// `docs/c1-limitations.md`); it is kept only so the group is built after
+    /// the first frame's camera write, which is the natural order. Use
+    /// [`Self::prime_scene_bind_group`] to force the eager (original) order.
     fn scene_bind_group(&mut self) -> &wgpu::BindGroup {
         if self.scene_bind_group.is_none() {
-            self.scene_bind_group =
-                Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("scene bind group"),
-                    layout: &self.scene_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: self.camera.buffer.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(&self.atlas_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&self.atlas_sampler),
-                        },
-                    ],
-                }));
+            self.scene_bind_group = Some(self.make_scene_bind_group());
         }
         self.scene_bind_group.as_ref().expect("scene bind group")
+    }
+
+    /// Builds a fresh scene bind group from the current camera buffer, atlas
+    /// view and sampler.
+    fn make_scene_bind_group(&self) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene bind group"),
+            layout: &self.scene_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.camera.buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.atlas_sampler),
+                },
+            ],
+        })
+    }
+
+    /// Creates the scene bind group eagerly, before the camera uniform is
+    /// written. This reproduces the *original* ordering (bind group built in
+    /// `new`, before `set_camera`) and exists so a test can prove that the
+    /// ordering is not what produced a zero `view_proj`.
+    pub fn prime_scene_bind_group(&mut self) {
+        if self.scene_bind_group.is_none() {
+            self.scene_bind_group = Some(self.make_scene_bind_group());
+        }
     }
 
     /// The overlay bind group, created on first use (see `scene_bind_group`).
@@ -786,14 +804,10 @@ impl Renderer {
 /// backend is available. Tests use this to skip on machines without one.
 pub fn headless_adapter_name() -> Option<String> {
     let instance = wgpu::Instance::default();
-    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .ok()
-    .map(|adapter| adapter.get_info().name)
+    crate::adapter::enumerate(&instance, wgpu::Backends::all(), None)
+        .into_iter()
+        .next()
+        .map(|candidate| candidate.report.name)
 }
 
 /// Renders a scene headlessly and returns the RGBA8 pixels.
@@ -808,17 +822,16 @@ pub fn headless_render(
     height: u32,
 ) -> Result<Vec<u8>, String> {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .map_err(|e| format!("no GPU adapter available: {e}"))?;
+    let (adapter, _report) = crate::adapter::select(
+        &instance,
+        wgpu::Backends::all(),
+        None,
+        crate::adapter::Selection::PreferHardware,
+    )?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("headless device"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults(),
+        required_limits: crate::adapter::request_limits(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::default(),
         trace: wgpu::Trace::Off,
