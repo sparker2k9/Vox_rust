@@ -1,0 +1,28 @@
+[package]
+name = "mc-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Horizon first-person client: connects to a Horizon server and renders the world"
+publish = false
+
+[[bin]]
+name = "horizon-client"
+path = "src/main.rs"
+
+[dependencies]
+mc-core.workspace = true
+mc-protocol.workspace = true
+mc-data.workspace = true
+mc-world.workspace = true
+mc-client-net.workspace = true
+mc-client-world.workspace = true
+mc-render.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

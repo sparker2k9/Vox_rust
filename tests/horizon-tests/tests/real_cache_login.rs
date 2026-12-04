@@ -73,6 +73,7 @@ async fn login_to_spawn_with_real_vanilla_cache() {
         world,
         registry,
         interaction,
+        updates: mc_server::connection::ServerContext::updates_channel(),
     });
     let server = mc_server::spawn(context).await.expect("server binds");
 

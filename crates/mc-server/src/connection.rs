@@ -39,6 +39,25 @@ pub struct ServerContext {
     pub world: mc_world::World,
     pub registry: Arc<mc_data::DataRegistry>,
     pub interaction: mc_world::tracking::Interaction,
+    /// Fan-out for block changes, so every connected player sees edits
+    /// another player makes (the origin player included).
+    pub updates: tokio::sync::broadcast::Sender<BlockChange>,
+}
+
+/// One block change broadcast to every connected play session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockChange {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub state: i32,
+}
+
+impl ServerContext {
+    /// Creates the channel every session subscribes to.
+    pub fn updates_channel() -> tokio::sync::broadcast::Sender<BlockChange> {
+        tokio::sync::broadcast::channel(256).0
+    }
 }
 
 /// Entry point after TCP accept.
@@ -879,6 +898,7 @@ async fn steady_state(session: &mut Session) {
     ticker.tick().await;
     let mut last_sent = Instant::now();
     let mut pending: Option<i64> = None;
+    let mut updates = session.ctx.updates.subscribe();
     let mut rng = mc_core::random::JavaRandom::new(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -991,6 +1011,14 @@ async fn steady_state(session: &mut Session) {
                     }
                 }
             }
+            change = updates.recv() => {
+                if let Ok(change) = change {
+                    let packet = crate::world_host::block_update_packet(change.x, change.y, change.z, change.state);
+                    if session.send(pid::BLOCK_UPDATE, &packet).await.is_err() {
+                        return;
+                    }
+                }
+            }
             _ = ticker.tick() => {
                 match pending {
                     Some(_) => {
@@ -1060,8 +1088,12 @@ async fn handle_player_action(session: &mut Session, body: &[u8], px: f64, py: f
     {
         Ok(true) => {
             tracing::info!(peer = %session.peer, x = action.x, y = action.y, z = action.z, "block broken");
-            let update = crate::world_host::block_update_packet(action.x, action.y, action.z, air);
-            let _ = session.send(0x08, &update).await;
+            let _ = session.ctx.updates.send(BlockChange {
+                x: action.x,
+                y: action.y,
+                z: action.z,
+                state: air,
+            });
         }
         Ok(false) => {}
         Err(e) => {
@@ -1100,9 +1132,12 @@ async fn handle_use_item_on(session: &mut Session, body: &[u8], px: f64, py: f64
     {
         Ok(true) => {
             tracing::info!(peer = %session.peer, x = use_on.x, y = use_on.y, z = use_on.z, state, "block placed");
-            let update =
-                crate::world_host::block_update_packet(use_on.x, use_on.y, use_on.z, state);
-            let _ = session.send(0x08, &update).await;
+            let _ = session.ctx.updates.send(BlockChange {
+                x: use_on.x,
+                y: use_on.y,
+                z: use_on.z,
+                state,
+            });
         }
         Ok(false) => {}
         Err(e) => {

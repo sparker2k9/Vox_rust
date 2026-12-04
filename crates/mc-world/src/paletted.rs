@@ -78,6 +78,30 @@ impl PalettedContainer {
         }
     }
 
+    /// Creates a container for a network-decoded palette. The indices are
+    /// zeroed until [`Self::unpack_data`] says otherwise. The palette must
+    /// be non-empty.
+    pub fn from_palette(
+        kind: Kind,
+        palette: Vec<i32>,
+        registry_size: usize,
+    ) -> Result<Self, String> {
+        if palette.is_empty() {
+            return Err("empty palette".to_string());
+        }
+        Ok(PalettedContainer {
+            kind,
+            palette,
+            indices: vec![0; kind.entries()],
+            registry_size,
+        })
+    }
+
+    /// Registry size recorded for global-palette width calculations.
+    pub fn registry_size(&self) -> usize {
+        self.registry_size
+    }
+
     pub fn kind(&self) -> Kind {
         self.kind
     }

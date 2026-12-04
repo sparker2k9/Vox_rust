@@ -8,6 +8,10 @@ members = [
     "crates/mc-data",
     "crates/mc-world",
     "crates/mc-capture",
+    "crates/mc-client-net",
+    "crates/mc-client-world",
+    "crates/mc-render",
+    "crates/mc-client",
     "tests/horizon-tests",
 ]
 
@@ -28,12 +32,27 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 # Async runtime for the TCP server, as requested for Milestone 1.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
 
+# Client windowing and rendering. winit 0.30 is the stable line that speaks
+# `raw-window-handle` 0.6, which wgpu 30 consumes; the 0.31 betas are
+# pre-release and not needed here.
+winit = "0.30.13"
+# DX12 is the only backend this machine has DLLs for; the feature list is
+# narrowed so the build does not pull Vulkan/Metal/web deps.
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "dx12", "wgsl"] }
+glam = "0.34.3"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+pollster = "1.0.3"
+
 mc-core = { path = "crates/mc-core" }
 mc-nbt = { path = "crates/mc-nbt" }
 mc-protocol = { path = "crates/mc-protocol" }
 mc-server = { path = "crates/mc-server" }
 mc-data = { path = "crates/mc-data" }
 mc-world = { path = "crates/mc-world" }
+mc-client-net = { path = "crates/mc-client-net" }
+mc-client-world = { path = "crates/mc-client-world" }
+mc-render = { path = "crates/mc-render" }
 
 [profile.release]
 lto = "thin"

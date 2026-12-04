@@ -1,0 +1,11 @@
+[package]
+name = "mc-client-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Client-side world: chunk packet decoding, light, block updates, chunk bookkeeping"
+
+[dependencies]
+mc-core.workspace = true
+mc-data.workspace = true
+mc-world.workspace = true

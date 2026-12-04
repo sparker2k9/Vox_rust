@@ -71,6 +71,10 @@ pub mod play {
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 0x2E;
     /// Clientbound Login (play).
     pub const LOGIN: i32 = 0x32;
+    /// Clientbound Ping (Int payload).
+    pub const PING: i32 = 0x3E;
+    /// Clientbound Ping Response (Int payload).
+    pub const PING_RESPONSE: i32 = 0x3F;
     /// Clientbound Player Abilities.
     pub const PLAYER_ABILITIES: i32 = 0x41;
     /// Clientbound Synchronize Player Position.
@@ -113,6 +117,8 @@ pub mod play {
     pub const FORGET_CHUNK: i32 = 0x26;
     /// Clientbound Block Update.
     pub const BLOCK_UPDATE: i32 = 0x08;
+    /// Clientbound Section Blocks Update.
+    pub const SECTION_BLOCKS_UPDATE: i32 = 0x56;
     /// Clientbound Acknowledge Block Change.
     pub const BLOCK_CHANGED_ACK: i32 = 0x04;
 }

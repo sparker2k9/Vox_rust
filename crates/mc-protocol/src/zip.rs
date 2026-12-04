@@ -54,6 +54,37 @@ pub fn read_entry_from_file(jar: &Path, entry_name: &str) -> Result<Vec<u8>> {
     read_entry(&bytes, entry_name)
 }
 
+/// Reads every entry whose name starts with `prefix`, in archive order.
+///
+/// This walks the central directory once, so loading a whole asset
+/// directory (for example all block textures) costs a single pass
+/// instead of one full scan per entry.
+pub fn read_entries_with_prefix(whole_file: &[u8], prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let eocd = find_eocd(whole_file)?;
+    let num_entries = u16_le(whole_file, eocd + 10);
+    let cd_size = u32_le(whole_file, eocd + 12) as usize;
+    let cd_offset = u32_le(whole_file, eocd + 16) as usize;
+
+    if cd_offset
+        .checked_add(cd_size)
+        .is_none_or(|end| end > whole_file.len())
+    {
+        return Err(Error::Zip("central directory lies outside the file".into()));
+    }
+
+    let mut entries = Vec::new();
+    let mut pos = cd_offset;
+    for _ in 0..num_entries {
+        let entry = CentralEntry::parse(whole_file, pos)?;
+        if entry.name.starts_with(prefix) {
+            let data = extract(whole_file, &entry)?;
+            entries.push((entry.name.clone(), data));
+        }
+        pos = entry.next_pos;
+    }
+    Ok(entries)
+}
+
 struct CentralEntry {
     name: String,
     compression_method: u16,

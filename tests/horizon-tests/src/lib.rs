@@ -213,6 +213,54 @@ pub fn test_context(
     test_context_from(fast_test_settings(), protocol, view_distance, version)
 }
 
+/// The data registry test servers use: the real reports when the cache is
+/// present, otherwise the minimal built-in registry.
+pub fn test_registry() -> Arc<mc_data::DataRegistry> {
+    Arc::new(
+        mc_data::DataRegistry::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../cache/data-generator/reports"),
+        )
+        .unwrap_or_else(|_| mc_data::DataRegistry::minimal()),
+    )
+}
+
+/// A test context with an explicit generator and world root, so tests that
+/// need real blocks (not the default void world) do not collide with each
+/// other's region files.
+pub fn test_context_world(
+    protocol: i32,
+    view_distance: i32,
+    generator: mc_world::generator::GeneratorKind,
+    world_root: std::path::PathBuf,
+) -> Arc<ServerContext> {
+    let mut settings = fast_test_settings();
+    settings.port = 0;
+    settings.view_distance = view_distance;
+    let cache = synthetic_cache(protocol, view_distance);
+    let registry = test_registry();
+    let world_config = mc_world::WorldConfig {
+        root: world_root,
+        generator,
+    };
+    let world = mc_world::World::open(&world_config, Arc::clone(&registry), protocol)
+        .unwrap_or_else(|_| {
+            mc_world::World::open(&world_config, Arc::clone(&registry), 777).unwrap()
+        });
+    let interaction = mc_world::tracking::Interaction {
+        registry: Arc::clone(&registry),
+    };
+    Arc::new(ServerContext {
+        settings,
+        version: None,
+        cache,
+        world,
+        registry,
+        interaction,
+        updates: mc_server::connection::ServerContext::updates_channel(),
+    })
+}
+
 /// Test settings: short timeouts so failure paths run quickly.
 pub fn fast_test_settings() -> Settings {
     let mut settings = Settings {
@@ -263,5 +311,6 @@ pub fn test_context_from(
         world,
         registry,
         interaction,
+        updates: mc_server::connection::ServerContext::updates_channel(),
     })
 }

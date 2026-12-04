@@ -1,0 +1,13 @@
+[package]
+name = "mc-client-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Client-side protocol driver: login, configuration, play state machine and serverbound actions"
+
+[dependencies]
+mc-core.workspace = true
+mc-nbt.workspace = true
+mc-protocol = { workspace = true, features = ["async"] }
+tokio.workspace = true
+tracing.workspace = true

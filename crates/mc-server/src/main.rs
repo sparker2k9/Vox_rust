@@ -123,6 +123,7 @@ fn run() -> Result<(), String> {
         world,
         registry: Arc::clone(&registry),
         interaction,
+        updates: mc_server::connection::ServerContext::updates_channel(),
     });
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
