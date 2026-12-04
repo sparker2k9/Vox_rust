@@ -40,6 +40,17 @@ function Test-IsGameData {
     # Anything inside a Minecraft assets tree.
     if ($p -match '(^|/)assets/') { return $true }
 
+    # PNGs are only allowed from our own allowlist of synthetic test assets
+    # (the tolerance-based golden render). Any other .png is treated as a
+    # texture that may have come from a Minecraft install.
+    if ($p -match '\.png$') {
+        $pngAllowlist = @('crates/mc-render/tests/golden/')
+        foreach ($allowed in $pngAllowlist) {
+            if ($p.StartsWith($allowed)) { return $false }
+        }
+        return $true
+    }
+
     # Anything under a folder this repository generates and ignores.
     foreach ($ignored in @('cache/', 'captures/', 'reference/', 'world/', 'sandbox/', 'capture-output/')) {
         if ($p.StartsWith($ignored)) { return $true }

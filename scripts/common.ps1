@@ -88,3 +88,30 @@ function Assert-FileExists {
     Write-Host ''
     throw "required file not found: $Path"
 }
+
+<#
+.SYNOPSIS
+    Loads the MSVC build environment (link.exe, LIB, INCLUDE) into the
+    current process using vcvars64.bat, so scripts work from a normal
+    PowerShell window instead of a Visual Studio developer shell.
+
+.DESCRIPTION
+    Locates Visual Studio with vswhere, runs vcvars64.bat in cmd, captures
+    the resulting environment, and imports it. Returns $true on success.
+#>
+function Import-VsDevShell {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path $vswhere)) { return $false }
+    $install = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1)
+    if (-not $install) { return $false }
+    $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+    if (-not (Test-Path $vcvars)) { return $false }
+    # `set` after vcvars prints the full environment; import every variable.
+    $lines = & cmd /c "`"$vcvars`" >nul 2>&1 && set"
+    foreach ($line in $lines) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            Set-Item -Path "Env:$($matches[1])" -Value $matches[2]
+        }
+    }
+    return $true
+}

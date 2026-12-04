@@ -87,6 +87,14 @@ Require-Command 'git' 'Install Git for Windows: https://git-scm.com/download/win
 Require-Command 'cargo' 'Install Rust (stable): https://rustup.rs'
 Require-Command 'rustup' 'Install Rust (stable): https://rustup.rs'
 
+# Make the rustup shims win before anything else, so a GNU cargo/rustc that is
+# earlier on PATH cannot shadow rustup (PATH is per-process, so this only
+# affects this run and its children).
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+if ($env:PATH -notlike "$cargoBin*") {
+    Set-Item -Path Env:PATH -Value ($cargoBin + ';' + $env:PATH)
+}
+
 # 1a. The toolchain must be MSVC. GNU builds of wgpu binaries crash at load.
 $rustcVersion = (& rustc -vV 2>&1 | Out-String)
 if ($rustcVersion -notmatch 'host:\s*x86_64-pc-windows-msvc') {
@@ -95,7 +103,6 @@ if ($rustcVersion -notmatch 'host:\s*x86_64-pc-windows-msvc') {
 Write-Host "toolchain: MSVC ($((($rustcVersion -split "`n" | Where-Object { $_ -match '^host:' }) -join '').Trim()))"
 
 # 1b. Warn if a non-rustup Rust shadows the rustup shims.
-$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 $shadowing = @(Get-Command cargo, rustc -All -ErrorAction SilentlyContinue |
     Where-Object { $_.Source -and -not $_.Source.StartsWith($cargoBin, [System.StringComparison]::OrdinalIgnoreCase) })
 if ($shadowing.Count -gt 0) {
@@ -105,6 +112,7 @@ if ($shadowing.Count -gt 0) {
     Write-Host "  - move $cargoBin to the front of PATH"
     Write-Host '  - remove the other Rust entry from PATH'
     Write-Host '  - rustup toolchain uninstall stable-x86_64-pc-windows-gnu'
+    Write-Host 'The rustup shims have been moved to the front of PATH for this run.'
 }
 
 # 1c. MSVC build tools + Windows SDK.
@@ -119,6 +127,17 @@ $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory
     Sort-Object Name -Descending | Select-Object -First 1
 if ($sdk) { Write-Host "Windows SDK: $($sdk.FullName)" }
 else { Fail 'Windows SDK not found under "C:\Program Files (x86)\Windows Kits\10". Install the Windows 10/11 SDK with the MSVC build tools.' }
+
+# Load the MSVC build environment (link.exe, LIB, INCLUDE) from vcvars so a
+# normal PowerShell window works without a Visual Studio developer shell.
+if (-not (Get-Command link.exe -ErrorAction SilentlyContinue) -or -not $env:LIB) {
+    if (Import-VsDevShell) {
+        Write-Host 'MSVC build environment loaded (vcvars64).'
+    }
+    else {
+        Write-Warning 'could not load the MSVC build environment; if the build cannot find link.exe/LIB, run this from a Visual Studio developer shell.'
+    }
+}
 
 $installed = @(& rustup component list --installed 2>$null)
 if ($installed -notmatch 'clippy') {
