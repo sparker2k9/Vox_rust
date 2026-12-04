@@ -117,7 +117,8 @@ pub struct Renderer {
     overlay_texture: wgpu::Texture,
     overlay_texture_view: wgpu::TextureView,
     overlay_bind_group_layout: wgpu::BindGroupLayout,
-    overlay_bind_group: wgpu::BindGroup,
+    overlay_bind_group: Option<wgpu::BindGroup>,
+    overlay_ready: bool,
     overlay_sampler: wgpu::Sampler,
     overlay_vertices: wgpu::Buffer,
     chunks: HashMap<(i32, i32), ChunkBuffers>,
@@ -321,24 +322,6 @@ impl Renderer {
         });
         let (overlay_texture, overlay_texture_view) =
             create_overlay_texture(&device, width, height);
-        let overlay_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("overlay bind group"),
-            layout: &overlay_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: overlay_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&overlay_texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&overlay_sampler),
-                },
-            ],
-        });
         let overlay_vertices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("overlay vertices"),
             size: (12 * std::mem::size_of::<OverlayVertex>()) as u64,
@@ -385,7 +368,8 @@ impl Renderer {
             overlay_texture,
             overlay_texture_view,
             overlay_bind_group_layout,
-            overlay_bind_group,
+            overlay_bind_group: None,
+            overlay_ready: false,
             overlay_sampler,
             overlay_vertices,
             chunks: HashMap::new(),
@@ -413,24 +397,8 @@ impl Renderer {
         let (texture, view) = create_overlay_texture(&self.device, width, height);
         self.overlay_texture = texture;
         self.overlay_texture_view = view;
-        self.overlay_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("overlay bind group"),
-            layout: &self.overlay_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.overlay_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.overlay_texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.overlay_sampler),
-                },
-            ],
-        });
+        // The overlay texture changed, so the cached bind group is stale.
+        self.overlay_bind_group = None;
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -513,6 +481,36 @@ impl Renderer {
                 }));
         }
         self.scene_bind_group.as_ref().expect("scene bind group")
+    }
+
+    /// The overlay bind group, created on first use (see `scene_bind_group`).
+    fn overlay_bind_group(&mut self) -> &wgpu::BindGroup {
+        if self.overlay_bind_group.is_none() {
+            self.overlay_bind_group =
+                Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("overlay bind group"),
+                    layout: &self.overlay_bind_group_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.overlay_uniform.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(
+                                &self.overlay_texture_view,
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.overlay_sampler),
+                        },
+                    ],
+                }));
+        }
+        self.overlay_bind_group
+            .as_ref()
+            .expect("overlay bind group")
     }
 
     /// Writes the camera uniform for this frame.
@@ -626,12 +624,12 @@ impl Renderer {
         };
         self.queue
             .write_buffer(&self.overlay_uniform, 0, bytemuck::bytes_of(&uniform));
+        self.overlay_ready = true;
     }
 
     /// Renders one frame and presents it when there is a surface.
     pub fn render(&mut self) {
         let (width, height) = self.size();
-        let mut stats = RenderStats::default();
 
         let (view, surface_texture) = match &self.surface {
             Some(surface) => match surface.get_current_texture() {
@@ -659,104 +657,10 @@ impl Renderer {
             }
         };
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("frame encoder"),
-            });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: sky_color().x as f64,
-                            g: sky_color().y as f64,
-                            b: sky_color().z as f64,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let bg = self.scene_bind_group();
-            pass.set_bind_group(0, Some(bg), &[]);
-
-            pass.set_pipeline(&self.opaque_pipeline);
-            for buffers in self.chunks.values() {
-                pass.set_vertex_buffer(0, buffers.vertices.slice(..));
-                pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..buffers.index_count, 0, 0..1);
-                stats.draw_calls += 1;
-                stats.chunk_draws += 1;
-                stats.triangles += buffers.index_count / 3;
-            }
-
-            pass.set_pipeline(&self.outline_pipeline);
-            pass.set_bind_group(0, Some(&self.camera.bind_group), &[]);
-            pass.set_vertex_buffer(0, self.outline_buffer.slice(..));
-            pass.draw(0..24, 0..1);
-            stats.draw_calls += 1;
-
-            pass.set_pipeline(&self.blend_pipeline);
-            let bg = self.scene_bind_group();
-            pass.set_bind_group(0, Some(bg), &[]);
-            for buffers in self.chunks.values() {
-                if buffers.transparent_index_count == 0 {
-                    continue;
-                }
-                pass.set_vertex_buffer(0, buffers.transparent_vertices.slice(..));
-                pass.set_index_buffer(
-                    buffers.transparent_indices.slice(..),
-                    wgpu::IndexFormat::Uint32,
-                );
-                pass.draw_indexed(0..buffers.transparent_index_count, 0, 0..1);
-                stats.draw_calls += 1;
-                stats.triangles += buffers.transparent_index_count / 3;
-            }
-        }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("overlay pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.overlay_pipeline);
-            pass.set_bind_group(0, Some(&self.overlay_bind_group), &[]);
-            pass.set_vertex_buffer(0, self.overlay_vertices.slice(..));
-            pass.draw(0..12, 0..1);
-            stats.draw_calls += 1;
-        }
-        self.queue.submit([encoder.finish()]);
+        self.render_to_view(&view, false);
         if let Some(texture) = surface_texture {
             self.queue.present(texture);
         }
-        self.stats = stats;
     }
 
     /// Renders one frame into the offscreen target and reads it back as
@@ -766,7 +670,6 @@ impl Renderer {
         let texture = create_headless_target(&self.device, width, height);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        self.queue.submit([]);
         self.render_to_view(&view, false);
         read_texture(&self.device, &self.queue, &texture, width, height)
     }
@@ -824,7 +727,16 @@ impl Renderer {
                 stats.chunk_draws += 1;
                 stats.triangles += buffers.index_count / 3;
             }
+
+            pass.set_pipeline(&self.outline_pipeline);
+            pass.set_bind_group(0, Some(&self.camera.bind_group), &[]);
+            pass.set_vertex_buffer(0, self.outline_buffer.slice(..));
+            pass.draw(0..24, 0..1);
+            stats.draw_calls += 1;
+
             pass.set_pipeline(&self.blend_pipeline);
+            let bg = self.scene_bind_group();
+            pass.set_bind_group(0, Some(bg), &[]);
             for buffers in self.chunks.values() {
                 if buffers.transparent_index_count == 0 {
                     continue;
@@ -839,6 +751,30 @@ impl Renderer {
                 stats.chunk_draws += 1;
                 stats.triangles += buffers.transparent_index_count / 3;
             }
+        }
+        if self.overlay_ready {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("overlay pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.overlay_pipeline);
+            let bg = self.overlay_bind_group();
+            pass.set_bind_group(0, Some(bg), &[]);
+            pass.set_vertex_buffer(0, self.overlay_vertices.slice(..));
+            pass.draw(0..12, 0..1);
+            stats.draw_calls += 1;
         }
         let _ = (width, height);
         self.stats = stats;

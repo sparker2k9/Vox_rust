@@ -610,14 +610,23 @@ impl ApplicationHandler for App {
                 self.keys = Keys::default();
                 self.release_lock();
             }
+            WindowEvent::Focused(true) => {
+                // Re-acquire the pointer after alt-tab or a focus click.
+                if !self.pointer_locked {
+                    self.request_lock();
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,
                 ..
             } => {
+                // Grab the pointer on the first click, but still act on the
+                // click so a failed grab never swallows input.
                 if !self.pointer_locked {
                     self.request_lock();
-                } else if button == MouseButton::Left {
+                }
+                if button == MouseButton::Left {
                     self.dig();
                 } else if button == MouseButton::Right {
                     self.place();
