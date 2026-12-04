@@ -191,6 +191,37 @@ fn deep_nesting_is_rejected() {
 }
 
 #[test]
+fn deep_nesting_is_clean_on_a_small_stack() {
+    // Hostile NBT must fail cleanly at the depth limit even on a thread with
+    // a far smaller stack than the default, in debug and release. The reader
+    // and the Value drop are both iterative, so the call stack does not grow
+    // with nesting.
+    let build = |nested: u32| {
+        let mut bytes = vec![0x0A, 0x00, 0x00];
+        for _ in 0..nested {
+            bytes.extend_from_slice(&[0x0A, 0x00, 0x00]);
+        }
+        bytes.extend(std::iter::repeat_n(0x00, nested as usize + 1));
+        bytes
+    };
+    let too_deep = build(mc_nbt::MAX_DEPTH);
+    let max_valid = build(mc_nbt::MAX_DEPTH - 1);
+
+    let worker = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            assert!(matches!(
+                from_bytes_auto(&too_deep),
+                Err(Error::DepthExceeded)
+            ));
+            let parsed = from_bytes_auto(&max_valid).expect("max-depth valid NBT parses");
+            drop(parsed); // must not overflow on drop either
+        })
+        .expect("spawn small-stack thread");
+    worker.join().expect("small-stack parse must not panic");
+}
+
+#[test]
 fn compound_insert_replaces_in_place() {
     let mut compound = Compound::new();
     compound.insert("a", Value::Int(1));

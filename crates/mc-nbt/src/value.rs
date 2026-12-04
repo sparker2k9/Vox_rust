@@ -151,3 +151,43 @@ impl Value {
         }
     }
 }
+
+/// Moves a value's children onto `work` so the value itself becomes a leaf.
+///
+/// Used by the iterative [`Drop`] implementation: a deeply nested tree is
+/// torn down with an explicit heap worklist instead of the call stack, so a
+/// hostile 512-deep structure cannot overflow the thread stack while being
+/// dropped. Flat buffers are released here too, because implementing `Drop`
+/// stops the compiler from auto-dropping the fields.
+fn take_children(value: &mut Value, work: &mut Vec<Value>) {
+    match value {
+        Value::List { values, .. } => work.append(values),
+        Value::Compound(compound) => {
+            work.extend(compound.entries.drain(..).map(|(_, value)| value))
+        }
+        Value::ByteArray(values) => {
+            let _ = std::mem::take(values);
+        }
+        Value::String(text) => {
+            let _ = std::mem::take(text);
+        }
+        Value::IntArray(values) => {
+            let _ = std::mem::take(values);
+        }
+        Value::LongArray(values) => {
+            let _ = std::mem::take(values);
+        }
+        _ => {}
+    }
+}
+
+impl Drop for Value {
+    fn drop(&mut self) {
+        let mut work: Vec<Value> = Vec::new();
+        take_children(self, &mut work);
+        while let Some(mut value) = work.pop() {
+            take_children(&mut value, &mut work);
+            // `value` is a leaf now; dropping it does not recurse.
+        }
+    }
+}

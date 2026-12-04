@@ -135,61 +135,144 @@ impl<'a, R: Read> Reader<'a, R> {
         self.payload(tag, depth)
     }
 
+    /// Reads one value of `tag` at `depth`.
+    ///
+    /// This is iterative: container nesting is tracked on an explicit heap
+    /// stack rather than the call stack, so hostile input at the depth limit
+    /// produces a clean [`Error::DepthExceeded`] instead of overflowing the
+    /// thread stack. The depth check happens before descending, so the call
+    /// stack never grows with nesting at all.
     fn payload(&mut self, tag: TagId, depth: u32) -> Result<Value> {
-        match tag {
-            TagId::Byte => Ok(Value::Byte(self.i8()?)),
-            TagId::Short => Ok(Value::Short(self.i16()?)),
-            TagId::Int => Ok(Value::Int(self.i32()?)),
-            TagId::Long => Ok(Value::Long(self.i64()?)),
-            TagId::Float => Ok(Value::Float(self.f32()?)),
-            TagId::Double => Ok(Value::Double(self.f64()?)),
-            TagId::ByteArray => Ok(Value::ByteArray(self.byte_array()?)),
-            TagId::String => Ok(Value::String(self.string()?)),
-            TagId::List => self.list(depth),
-            TagId::Compound => self.compound(depth),
-            TagId::IntArray => Ok(Value::IntArray(self.int_array()?)),
-            TagId::LongArray => Ok(Value::LongArray(self.long_array()?)),
-            // TAG_End is only valid as a list element-type marker for empty
-            // lists and as the compound terminator, both handled by their
-            // callers.
-            TagId::End => Err(Error::UnexpectedTagId(0)),
-        }
-    }
+        let mut stack: Vec<Frame> = Vec::new();
+        let mut tag = tag;
+        let mut depth = depth;
+        'outer: loop {
+            // Parse one value. Containers push a frame and descend; everything
+            // else produces a value that we then attach to the parent frame.
+            let mut value = match tag {
+                TagId::Byte => Value::Byte(self.i8()?),
+                TagId::Short => Value::Short(self.i16()?),
+                TagId::Int => Value::Int(self.i32()?),
+                TagId::Long => Value::Long(self.i64()?),
+                TagId::Float => Value::Float(self.f32()?),
+                TagId::Double => Value::Double(self.f64()?),
+                TagId::ByteArray => Value::ByteArray(self.byte_array()?),
+                TagId::String => Value::String(self.string()?),
+                TagId::IntArray => Value::IntArray(self.int_array()?),
+                TagId::LongArray => Value::LongArray(self.long_array()?),
+                TagId::List => {
+                    let child_depth = depth + 1;
+                    if child_depth > MAX_DEPTH {
+                        return Err(Error::DepthExceeded);
+                    }
+                    let elem_tag = TagId::from_u8(self.u8()?)?;
+                    let len = self.length()?;
+                    if len == 0 {
+                        Value::List {
+                            tag: elem_tag,
+                            values: Vec::new(),
+                        }
+                    } else {
+                        stack.push(Frame::List {
+                            tag: elem_tag,
+                            values: Vec::new(),
+                            remaining: len,
+                            child_depth,
+                        });
+                        tag = elem_tag;
+                        depth = child_depth;
+                        continue 'outer;
+                    }
+                }
+                TagId::Compound => {
+                    let child_depth = depth + 1;
+                    if child_depth > MAX_DEPTH {
+                        return Err(Error::DepthExceeded);
+                    }
+                    let raw = self.u8()?;
+                    if raw == 0 {
+                        Value::Compound(Compound::new())
+                    } else {
+                        let child_tag = TagId::from_u8(raw)?;
+                        let name = self.string()?;
+                        stack.push(Frame::Compound {
+                            entries: Vec::new(),
+                            pending_name: Some(name),
+                            child_depth,
+                        });
+                        tag = child_tag;
+                        depth = child_depth;
+                        continue 'outer;
+                    }
+                }
+                // TAG_End is only valid as a list element-type marker for empty
+                // lists and as the compound terminator, both handled by callers.
+                TagId::End => return Err(Error::UnexpectedTagId(0)),
+            };
 
-    fn list(&mut self, depth: u32) -> Result<Value> {
-        let child_depth = depth + 1;
-        if child_depth > MAX_DEPTH {
-            return Err(Error::DepthExceeded);
-        }
-        let elem_tag = TagId::from_u8(self.u8()?)?;
-        let len = self.length()?;
-        let mut values = Vec::with_capacity(len.min(READ_CHUNK));
-        for _ in 0..len {
-            values.push(self.payload(elem_tag, child_depth)?);
-        }
-        Ok(Value::List {
-            tag: elem_tag,
-            values,
-        })
-    }
-
-    fn compound(&mut self, depth: u32) -> Result<Value> {
-        let child_depth = depth + 1;
-        if child_depth > MAX_DEPTH {
-            return Err(Error::DepthExceeded);
-        }
-        let mut entries = Vec::new();
-        loop {
-            let raw = self.u8()?;
-            if raw == 0 {
-                return Ok(Value::Compound(Compound::from_entries(entries)));
+            // Attach the completed `value` to its parent, popping frames that
+            // are now complete.
+            loop {
+                match stack.last_mut() {
+                    None => return Ok(value),
+                    Some(Frame::List {
+                        tag: frame_tag,
+                        values,
+                        remaining,
+                        child_depth: frame_child_depth,
+                    }) => {
+                        values.push(value);
+                        *remaining -= 1;
+                        if *remaining > 0 {
+                            tag = *frame_tag;
+                            depth = *frame_child_depth;
+                            continue 'outer;
+                        }
+                    }
+                    Some(Frame::Compound {
+                        entries,
+                        pending_name,
+                        child_depth: frame_child_depth,
+                    }) => {
+                        let name = pending_name.take().expect("pending compound name");
+                        entries.push((name, value));
+                        let raw = self.u8()?;
+                        if raw != 0 {
+                            let child_tag = TagId::from_u8(raw)?;
+                            let name = self.string()?;
+                            *pending_name = Some(name);
+                            tag = child_tag;
+                            depth = *frame_child_depth;
+                            continue 'outer;
+                        }
+                    }
+                }
+                // The frame is complete: pop it and keep attaching.
+                let frame = stack.pop().expect("frame just inspected");
+                value = match frame {
+                    Frame::List { tag, values, .. } => Value::List { tag, values },
+                    Frame::Compound { entries, .. } => {
+                        Value::Compound(Compound::from_entries(entries))
+                    }
+                };
             }
-            let tag = TagId::from_u8(raw)?;
-            let name = self.string()?;
-            let value = self.payload(tag, child_depth)?;
-            entries.push((name, value));
         }
     }
+}
+
+/// An in-progress container on the reader's explicit stack.
+enum Frame {
+    List {
+        tag: TagId,
+        values: Vec<Value>,
+        remaining: usize,
+        child_depth: u32,
+    },
+    Compound {
+        entries: Vec<(String, Value)>,
+        pending_name: Option<String>,
+        child_depth: u32,
+    },
 }
 
 fn read_chunked<R: Read>(reader: &mut R, len: usize, out: &mut Vec<u8>) -> Result<()> {
