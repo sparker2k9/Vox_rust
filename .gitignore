@@ -1,14 +1,34 @@
-* text=auto eol=lf
-/target
-*.png binary
-*.jar binary
-# Windows PowerShell 5.1 requires CRLF for here-string parsing.
-*.ps1 text eol=crlf
-*.bat text eol=crlf
+# Rust build output.
+/target/
+**/*.rs.bk
+*.pdb
 
-# Derived-from-the-game runtime caches: never committed.
-/captures/
+# Everything derived from a local Minecraft install or a live capture.
+# None of it may be committed: no jars, no assets, no region files, no
+# level.dat, no captured packets, no generated reports.
 /cache/
+/captures/
 /reference/
-# Server runtime world output (level.dat + region files).
 /world/
+/sandbox/
+/capture-output/
+*.jar
+*.mca
+*.mcc
+*.mcworld
+level.dat
+level.dat_old
+session.lock
+
+# Local tooling scratch space.
+/tmp/
+*.log
+*.tmp
+
+# Editor and OS noise.
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store

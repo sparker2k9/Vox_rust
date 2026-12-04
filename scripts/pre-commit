@@ -1,0 +1,17 @@
+#!/bin/sh
+# Refuse commits that contain Mojang-derived game data.
+#
+# The real check lives in scripts/check-game-data.ps1 so the same rule runs
+# in CI. Prefer PowerShell 7, fall back to Windows PowerShell 5.1.
+
+if command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/check-game-data.ps1 || exit 1
+elif command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-game-data.ps1 || exit 1
+elif command -v powershell >/dev/null 2>&1; then
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-game-data.ps1 || exit 1
+else
+    echo "pre-commit: PowerShell not found; cannot run the game-data check." >&2
+    echo "            Install PowerShell or run scripts/check-game-data.ps1 manually." >&2
+    exit 1
+fi
