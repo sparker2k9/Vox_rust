@@ -183,8 +183,8 @@ pub mod disconnect {
     /// Decodes a disconnect component into human-readable text.
     pub fn decode_reason(body: &[u8]) -> Option<String> {
         let value = mc_nbt::from_network_bytes(body).ok()?;
-        match value {
-            NbtValue::String(s) => Some(s),
+        match &value {
+            NbtValue::String(s) => Some(s.clone()),
             NbtValue::Compound(c) => {
                 if let Some(NbtValue::String(t)) = c.get("translate") {
                     Some(t.clone())

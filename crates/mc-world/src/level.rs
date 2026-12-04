@@ -23,8 +23,10 @@ pub struct LevelInfo {
 pub fn read(world_dir: &Path) -> Result<LevelInfo> {
     let bytes = std::fs::read(world_dir.join("level.dat")).map_err(Error::Io)?;
     let (_name, root) = mc_nbt::from_bytes_auto(&bytes)?;
-    let Value::Compound(root) = root else {
-        return Err(Error::Region("level.dat root is not a compound".into()));
+    let mut root = root;
+    let root = match &mut root {
+        Value::Compound(root) => std::mem::take(root),
+        _ => return Err(Error::Region("level.dat root is not a compound".into())),
     };
     let Some(Value::Compound(data)) = root.get("Data") else {
         return Err(Error::Region("level.dat missing Data compound".into()));
@@ -153,8 +155,10 @@ mod tests {
         let level = build_level_dat(5023, "test", 12345, (0, -60, 0));
         let bytes = mc_nbt::to_vec_gzip("", &Value::Compound(level.clone())).unwrap();
         let (_name, back) = mc_nbt::from_bytes_auto(&bytes).unwrap();
-        let Value::Compound(back) = back else {
-            panic!("root");
+        let mut back = back;
+        let back = match &mut back {
+            Value::Compound(back) => std::mem::take(back),
+            _ => panic!("root"),
         };
         let Some(Value::Compound(data)) = back.get("Data") else {
             panic!("Data");

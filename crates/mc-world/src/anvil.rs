@@ -90,8 +90,10 @@ impl RegionFile {
 
             // Region chunk NBT: named root with an empty name.
             let (_name, root) = mc_nbt::read_from(&mut std::io::Cursor::new(&nbt_bytes))?;
-            let Value::Compound(nbt) = root else {
-                return Err(Error::Region("chunk root is not a compound".into()));
+            let mut root = root;
+            let nbt = match &mut root {
+                Value::Compound(nbt) => std::mem::take(nbt),
+                _ => return Err(Error::Region("chunk root is not a compound".into())),
             };
             // Chunks are addressed within the region by (x & 31, z & 31).
             let index_x = (index % 32) as i32;
