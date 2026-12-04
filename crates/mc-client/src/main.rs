@@ -51,8 +51,12 @@ Usage: horizon-client [options]
 Options:
   --server <HOST:PORT>   Server to join (default 127.0.0.1:25565)
   --username <NAME>      Player name (default Horizon)
-  --view-distance <N>    Requested view distance in chunks (2-32, default 8)
+  --view-distance <N>    Requested view distance (2-32, default 8)
   --fov <DEGREES>        Vertical field of view (default 70)
+  --backend <NAME>       Graphics backend: dx12, vulkan, gl, metal, all
+                         (default all compiled-in backends)
+  --adapter <NAME>       Use the adapter whose name contains NAME
+                         (case-insensitive; e.g. --adapter 'Intel UHD')
   --minecraft-dir <DIR>  Path to the .minecraft directory
   --reports <DIR>        Data-generator reports directory
                          (default cache/data-generator/reports)
@@ -92,6 +96,8 @@ struct App {
     pointer_locked: bool,
     show_overlay: bool,
     disconnect_reason: Option<String>,
+    backend: Option<String>,
+    adapter: Option<String>,
     last_frame: Instant,
     tick_accumulator: Duration,
     fps_window_start: Instant,
@@ -140,6 +146,8 @@ impl App {
             pointer_locked: false,
             show_overlay: true,
             disconnect_reason: None,
+            backend: args.backend.clone(),
+            adapter: args.adapter.clone(),
             last_frame: Instant::now(),
             tick_accumulator: Duration::ZERO,
             fps_window_start: Instant::now(),
@@ -155,32 +163,37 @@ impl App {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
-        let instance = wgpu::Instance::default();
+        let backends = mc_render::adapter::parse_backends(self.backend.as_deref());
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = backends;
+        let instance = wgpu::Instance::new(instance_desc);
         let surface = instance
             .create_surface(Arc::clone(&window))
             .map_err(|e| format!("cannot create a drawing surface: {e}"))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| {
-            format!(
-                "no usable GPU adapter: {e}\n\
-                 This client needs a Direct3D 12 capable adapter and driver."
-            )
-        })?;
-        let info = adapter.get_info();
+        let selection = match &self.adapter {
+            Some(name) => mc_render::adapter::Selection::ByName(name.clone()),
+            None => mc_render::adapter::Selection::PreferHardware,
+        };
+        let (adapter, report) =
+            mc_render::adapter::select(&instance, backends, Some(&surface), selection)?;
         tracing::info!(
-            adapter = %info.name,
-            backend = ?info.backend,
+            adapter = %report.name,
+            backend = ?report.backend,
+            device_type = ?report.device_type,
+            driver = %report.driver_info,
+            software = report.is_software,
             "GPU adapter selected"
         );
+        if report.is_software {
+            tracing::warn!(
+                adapter = %report.name,
+                "using a software (CPU) adapter; rendering will be very slow"
+            );
+        }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("horizon client device"),
             required_features: wgpu::Features::empty(),
-            required_limits: adapter.limits(),
+            required_limits: mc_render::adapter::request_limits(),
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
@@ -751,6 +764,8 @@ struct Args {
     username: String,
     view_distance: i8,
     fov: f32,
+    backend: Option<String>,
+    adapter: Option<String>,
     minecraft_dir: Option<PathBuf>,
     reports: Option<PathBuf>,
     version_id: String,
@@ -763,6 +778,8 @@ impl Default for Args {
             username: "Horizon".to_string(),
             view_distance: 8,
             fov: 70.0,
+            backend: None,
+            adapter: None,
             minecraft_dir: None,
             reports: None,
             version_id: "26.3".to_string(),
@@ -802,6 +819,8 @@ impl Args {
                 "--minecraft-dir" => parsed.minecraft_dir = Some(PathBuf::from(value()?)),
                 "--reports" => parsed.reports = Some(PathBuf::from(value()?)),
                 "--version-id" => parsed.version_id = value()?,
+                "--backend" => parsed.backend = Some(value()?),
+                "--adapter" => parsed.adapter = Some(value()?),
                 "--help" | "-h" => {
                     print!("{USAGE}");
                     std::process::exit(0);
