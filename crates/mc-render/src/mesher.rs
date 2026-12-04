@@ -394,6 +394,11 @@ pub fn mesh_neighbourhood(atlas: &Atlas, table: &BlockTable, hood: &Neighbourhoo
                     };
                     let transparent = table.is_transparent(state);
                     for face in &FACES {
+                        // The bottom face of the lowest section sits on the
+                        // world floor and can never be seen.
+                        if face.normal[1] == -1 && wy == base_y {
+                            continue;
+                        }
                         let nx = x + face.normal[0];
                         let ny = wy + face.normal[1];
                         let nz = z + face.normal[2];
@@ -651,9 +656,10 @@ mod tests {
         let table = table();
         let world = world_with(&[flat_chunk(0, 0)]);
         let mesh = mesh_chunk(&atlas, &table, &world, 0, 0);
-        // Top: 16×16 = 256. Bottom: 256. Four exposed sides: 4 × 16 × 4 = 256.
-        assert_eq!(mesh.quad_count(), 256 + 256 + 256);
-        assert_eq!(mesh.opaque_indices.len(), 768 * 6);
+        // Top: 16×16 = 256. Four exposed sides: 4 × 16 × 4 = 256. The
+        // bottom sits on the world floor and is skipped.
+        assert_eq!(mesh.quad_count(), 256 + 256);
+        assert_eq!(mesh.opaque_indices.len(), 512 * 6);
     }
 
     #[test]
@@ -663,7 +669,7 @@ mod tests {
         let world = world_with(&[flat_chunk(0, 0), flat_chunk(1, 0)]);
         let mesh = mesh_chunk(&atlas, &table, &world, 0, 0);
         // The east side (16 columns × 4 blocks) is now hidden: 256 fewer.
-        assert_eq!(mesh.quad_count(), 768 - 64);
+        assert_eq!(mesh.quad_count(), 512 - 64);
     }
 
     #[test]
@@ -772,6 +778,6 @@ mod tests {
         assert!(missing.is_empty());
         world.insert(flat_chunk(0, 0));
         let mesh = mesh_chunk(&atlas, &table, &world, 0, 0);
-        assert_eq!(mesh.quad_count(), 768);
+        assert_eq!(mesh.quad_count(), 512);
     }
 }

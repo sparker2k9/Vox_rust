@@ -88,6 +88,59 @@ struct ChunkBuffers {
     transparent_vertices: wgpu::Buffer,
     transparent_indices: wgpu::Buffer,
     transparent_index_count: u32,
+    /// World-space AABB `[minx, miny, minz, maxx, maxy, maxz]` for frustum culling.
+    aabb: [f32; 6],
+}
+
+/// A view frustum extracted from a view-projection matrix, used to cull
+/// whole chunks before issuing draw calls.
+struct Frustum {
+    /// Six planes `[a, b, c, d]`, each with `a*x + b*y + c*z + d >= 0` inside.
+    planes: [[f32; 4]; 6],
+}
+
+impl Frustum {
+    fn from_view_projection(m: glam::Mat4) -> Frustum {
+        let r0 = m.row(0);
+        let r1 = m.row(1);
+        let r2 = m.row(2);
+        let r3 = m.row(3);
+        let add = |a: glam::Vec4, b: glam::Vec4| a + b;
+        let sub = |a: glam::Vec4, b: glam::Vec4| a - b;
+        // WebGPU clip space is z in 0..1, so near = row2, far = row3 - row2.
+        let raw = [
+            add(r3, r0),
+            sub(r3, r0),
+            add(r3, r1),
+            sub(r3, r1),
+            r2,
+            sub(r3, r2),
+        ];
+        let mut planes = [[0.0f32; 4]; 6];
+        for (slot, plane) in planes.iter_mut().zip(raw) {
+            let normal = glam::Vec3::new(plane.x, plane.y, plane.z);
+            let len = normal.length().max(1e-6);
+            *slot = [plane.x / len, plane.y / len, plane.z / len, plane.w / len];
+        }
+        Frustum { planes }
+    }
+
+    /// Whether the AABB intersects the frustum (conservative; never culls a
+    /// box that is actually visible).
+    fn intersects(&self, aabb: &[f32; 6]) -> bool {
+        let (minx, miny, minz, maxx, maxy, maxz) =
+            (aabb[0], aabb[1], aabb[2], aabb[3], aabb[4], aabb[5]);
+        for p in &self.planes {
+            // The AABB corner furthest along the plane normal.
+            let px = if p[0] >= 0.0 { maxx } else { minx };
+            let py = if p[1] >= 0.0 { maxy } else { miny };
+            let pz = if p[2] >= 0.0 { maxz } else { minz };
+            if p[0] * px + p[1] * py + p[2] * pz + p[3] < 0.0 {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// A camera uniform buffer plus the bind group that binds it alone.
@@ -125,6 +178,11 @@ pub struct Renderer {
     width: u32,
     height: u32,
     pub stats: RenderStats,
+    /// View-projection of the last `set_camera`, for frustum culling.
+    view_projection: glam::Mat4,
+    /// Reusable offscreen target for headless rendering (avoids allocating a
+    /// full-resolution texture every frame).
+    headless_target: Option<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// Options for building a renderer.
@@ -376,6 +434,8 @@ impl Renderer {
             width,
             height,
             stats: RenderStats::default(),
+            view_projection: glam::Mat4::IDENTITY,
+            headless_target: None,
         }
     }
 
@@ -394,6 +454,8 @@ impl Renderer {
             surface.configure(&self.device, &self.config);
         }
         self.depth_view = create_depth_view(&self.device, width, height);
+        // The offscreen target is size-dependent; drop it so it is recreated.
+        self.headless_target = None;
         let (texture, view) = create_overlay_texture(&self.device, width, height);
         self.overlay_texture = texture;
         self.overlay_texture_view = view;
@@ -439,6 +501,7 @@ impl Renderer {
                 &mesh.transparent_indices,
             ),
             transparent_index_count: mesh.transparent_indices.len() as u32,
+            aabb: mesh_aabb(mesh),
         };
         self.chunks.insert(key, buffers);
     }
@@ -536,6 +599,7 @@ impl Renderer {
         let uniform = CameraUniform::from_camera(camera, 96.0, 160.0);
         self.queue
             .write_buffer(&self.camera.buffer, 0, bytemuck::bytes_of(&uniform));
+        self.view_projection = camera.view_projection();
     }
 
     /// Writes the 24 outline line vertices for the block under the cursor.
@@ -669,8 +733,12 @@ impl Renderer {
                 }
             },
             None => {
-                let texture = create_headless_target(&self.device, width, height);
-                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                if self.headless_target.is_none() {
+                    let texture = create_headless_target(&self.device, width, height);
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    self.headless_target = Some((texture, view));
+                }
+                let view = self.headless_target.as_ref().expect("target").1.clone();
                 (view, None)
             }
         };
@@ -695,6 +763,7 @@ impl Renderer {
     fn render_to_view(&mut self, view: &wgpu::TextureView, clear: bool) {
         let (width, height) = self.size();
         let mut stats = RenderStats::default();
+        let frustum = Frustum::from_view_projection(self.view_projection);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -738,6 +807,9 @@ impl Renderer {
             let bg = self.scene_bind_group();
             pass.set_bind_group(0, Some(bg), &[]);
             for buffers in self.chunks.values() {
+                if !frustum.intersects(&buffers.aabb) {
+                    continue;
+                }
                 pass.set_vertex_buffer(0, buffers.vertices.slice(..));
                 pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..buffers.index_count, 0, 0..1);
@@ -757,6 +829,9 @@ impl Renderer {
             pass.set_bind_group(0, Some(bg), &[]);
             for buffers in self.chunks.values() {
                 if buffers.transparent_index_count == 0 {
+                    continue;
+                }
+                if !frustum.intersects(&buffers.aabb) {
                     continue;
                 }
                 pass.set_vertex_buffer(0, buffers.transparent_vertices.slice(..));
@@ -857,6 +932,24 @@ pub fn headless_render(
     Ok(renderer.render_headless())
 }
 
+fn mesh_aabb(mesh: &MeshData) -> [f32; 6] {
+    let mut min = [f32::MAX; 3];
+    let mut max = [f32::MIN; 3];
+    let mut any = false;
+    for vertex in mesh.opaque.iter().chain(mesh.transparent.iter()) {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(vertex.position[axis]);
+            max[axis] = max[axis].max(vertex.position[axis]);
+        }
+        any = true;
+    }
+    if any {
+        [min[0], min[1], min[2], max[0], max[1], max[2]]
+    } else {
+        [0.0; 6]
+    }
+}
+
 fn quad(x0: f32, y0: f32, x1: f32, y1: f32, u1: f32, v1: f32, mode: f32) -> [OverlayVertex; 6] {
     let v = |x: f32, y: f32, u: f32, v: f32| OverlayVertex {
         position: [x, y],
@@ -950,11 +1043,11 @@ fn build_chunk_pipeline(
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
             strip_index_format: None,
-            // wgpu determines the front face in framebuffer coordinates
-            // (Y down), so an outward-facing quad that is counter-clockwise
-            // in world space is clockwise there.
+            // Outward faces are counter-clockwise in world space; keep them
+            // as front and cull the back faces. (Verified by the headless
+            // golden test: the floor must remain visible.)
             front_face: wgpu::FrontFace::Ccw,
-            cull_mode: None,
+            cull_mode: Some(wgpu::Face::Back),
             unclipped_depth: false,
             polygon_mode: wgpu::PolygonMode::Fill,
             conservative: false,
