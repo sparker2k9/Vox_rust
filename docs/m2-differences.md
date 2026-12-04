@@ -48,6 +48,9 @@ own vanilla server, plus the public protocol documentation snapshot in
 * **Chunk data**: 49 real vanilla void chunks (heightmaps, paletted
   sections with the new fluid count, light masks) replayed byte-for-byte
   at the captured coordinates; the client accepts them unchanged.
+  (Superseded in M3: the server now generates void chunks from the world
+  with its own encoder — see `docs/m3-chunk-format.md`. The M2 byte-for-byte
+  replay claim no longer holds.)
 * **mc-core JavaRandom**: verified bit-exact against the real JDK
   (`tests/java/GenRandomFixtures.java` differential test — runs whenever
   a JDK is on PATH; JDK 27 confirmed here, including nextGaussian).
@@ -58,7 +61,9 @@ own vanilla server, plus the public protocol documentation snapshot in
    Update Tags, and the void chunks are byte-for-byte replays of the
    captured vanilla session, cached in the git-ignored `cache/vanilla/`.
    This maximizes parity for the join flow. A from-scratch chunk encoder
-   (with block-state palettes built from runtime data) is Milestone 3.
+   (with block-state palettes built from runtime data) was Milestone 3;
+   M3 implemented it, so the server now generates void chunks from the
+   world instead of replaying the captured chunk bytes.
 2. **Chunk batch pacing is not enforced.** Vanilla waits for each
    `chunk_batch_received` reply before the next batch; we send the whole
    captured burst at once and tolerate the replies. The vanilla client
