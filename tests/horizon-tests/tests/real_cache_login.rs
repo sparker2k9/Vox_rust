@@ -194,15 +194,16 @@ async fn login_to_spawn_with_real_vanilla_cache() {
     let _ = game_event;
 
     // The real capture carries dozens of void chunks: count them until
-    // the stream quiets down.
+    // the stream quiets down. A single slow read must not abort the drain,
+    // so keep reading until the window closes.
     let mut chunks = 0u32;
-    let drain_until = tokio::time::Instant::now() + std::time::Duration::from_millis(800);
+    let drain_until = tokio::time::Instant::now() + std::time::Duration::from_millis(3000);
     while tokio::time::Instant::now() < drain_until {
         match tokio::time::timeout(std::time::Duration::from_millis(200), client.read_frame()).await
         {
             Ok(Ok(frame)) if frame.id == pid::LEVEL_CHUNK_WITH_LIGHT => chunks += 1,
             Ok(Ok(_)) => {}
-            _ => break,
+            _ => {}
         }
     }
     eprintln!("real cache: {chunks} chunk packets replayed");
