@@ -568,6 +568,18 @@ impl App {
             self.fps = self.fps_frames as f32 / window.as_secs_f32();
             self.fps_frames = 0;
             self.fps_window_start = now;
+            if let Some(renderer) = &self.renderer {
+                tracing::info!(
+                    fps = self.fps,
+                    draws = renderer.stats.draw_calls,
+                    chunk_draws = renderer.stats.chunk_draws,
+                    triangles = renderer.stats.triangles,
+                    loaded = self.world.len(),
+                    queued = self.pool.queued(),
+                    cam = ?self.camera.position,
+                    "frame stats"
+                );
+            }
         }
     }
 
