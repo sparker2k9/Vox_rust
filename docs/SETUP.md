@@ -51,35 +51,48 @@ they are missing.
 
 ## 2. Clone and generate
 
+Run every command from the repository folder (the one that contains
+`Cargo.toml`); the scripts resolve the repo root themselves, but the `cd`
+below is the supported starting point:
+
 ```powershell
 git clone https://github.com/sparker2k9/Vox_rust.git
 cd Vox_rust
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AcceptEula
 ```
+
+`-AcceptEula` accepts the Minecraft EULA (<https://aka.ms/MinecraftEULA>)
+for the capture sandbox only. Nothing is accepted silently: without it the
+capture stage stops and prints the URL.
 
 `setup.ps1` performs, in order, and stops at the first failure with a
 message naming the missing prerequisite:
 
-1. verifies `git`, `cargo`, `rustup`, `clippy`, `rustfmt`, MSVC, `java`
-   and the vanilla 26.3 install;
+1. verifies `git`, `cargo`, `rustup`, the **MSVC** toolchain
+   (`host: x86_64-pc-windows-msvc`), the rustup PATH order, MSVC build
+   tools + Windows SDK, `clippy`, `rustfmt`, `java` and the vanilla 26.3
+   install;
 2. downloads the official 26.3 **server** jar into
    `%TEMP%\horizon-vanilla` (sha1-verified, never committed) if absent;
 3. runs the vanilla data generator into `cache/data-generator/reports`
    (`blocks.json`, `registries.json`);
-4. captures a real login-to-spawn exchange into `cache/vanilla`;
-5. generates the vanilla reference world into `reference/world`;
-6. regenerates the deterministic fixtures in `tests/fixtures`;
-7. installs the game-data pre-commit hook (`core.hooksPath = scripts`);
-8. runs `cargo build --release` and `cargo test --workspace`.
+4. builds the capture tools (`mc-capture`, `capture-bot`);
+5. captures a real login-to-spawn exchange into `cache/vanilla`;
+6. generates the vanilla reference world into `reference/world`;
+7. regenerates the deterministic fixtures in `tests/fixtures`;
+8. installs the game-data pre-commit hook (`core.hooksPath = scripts`);
+9. runs `cargo build --release` and `cargo test --workspace`.
 
 Useful switches:
 
 ```powershell
-# skip the two stages that need a running vanilla server
+# skip the two stages that need a running vanilla server.
+# WARNING: the server cannot start without cache/vanilla, so -SkipCapture
+# is only for building and linting, not for running the server.
 powershell -File scripts\setup.ps1 -SkipCapture -SkipReference
 
 # use a Minecraft install in a non-default place
-powershell -File scripts\setup.ps1 -MinecraftDir "D:\Games\.minecraft"
+powershell -File scripts\setup.ps1 -AcceptEula -MinecraftDir "D:\Games\.minecraft"
 ```
 
 Everything it creates is git-ignored: `cache/`, `captures/`,
@@ -167,8 +180,21 @@ powershell -File scripts\check-game-data.ps1 path1 path2   # explicit paths
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `link.exe not found` | MSVC build tools missing | install them, reboot |
+| `the MSVC toolchain is required, but rustc reports a different host` | a GNU `rustc`/`cargo` is first on PATH, or the default toolchain is GNU | `rustup default stable-x86_64-pc-windows-msvc`, then move `%USERPROFILE%\.cargo\bin` to the front of PATH (or remove the GNU entry, or `rustup toolchain uninstall stable-x86_64-pc-windows-gnu`) |
+| `a non-rustup Rust may be shadowing rustup` | a `cargo.exe`/`rustc.exe` outside `%USERPROFILE%\.cargo\bin` is earlier on PATH | move `%USERPROFILE%\.cargo\bin` to the front of PATH, or remove the other entry |
+| `mc-capture.exe missing` even though `target\release\mc-capture.exe` exists | a script hand-counted `Split-Path` levels and looked in `tests\` | fixed: all scripts resolve the repo root via `scripts\common.ps1` (`git rev-parse --show-toplevel` with a `Cargo.toml` walk-up fallback) |
+| `the capture stage failed` / EULA message | the Minecraft EULA was not accepted | review <https://aka.ms/MinecraftEULA> and re-run with `-AcceptEula` |
 | `vanilla 26.3 is not installed` | launcher install missing | install 26.3 in the launcher |
 | `the data generator did not produce blocks.json` | wrong server jar | delete `%TEMP%\horizon-vanilla\server.jar` and re-run |
 | tests print `skipping: no reference world` | reference stage skipped | `powershell -File scripts\setup.ps1` |
 | client window is sky-only | camera or chunk stage | read the `frame stats` console line |
 | commit rejected as game data | a generated file was staged | keep it in `cache/`/`captures/`/`reference/`/`world/` |
+
+### Why the scripts can be run from any directory
+
+`scripts/common.ps1` exposes `Get-RepoRoot`, which every script
+dot-sources. It uses `git rev-parse --show-toplevel` and, if that does not
+point at a folder containing `Cargo.toml`, walks up from the script's own
+location. That is why `run_capture.ps1` and `generate_reference_world.ps1`
+(no longer hand-count `Split-Path` levels) find `target\release` and
+`reference\` correctly no matter where you launch them.
