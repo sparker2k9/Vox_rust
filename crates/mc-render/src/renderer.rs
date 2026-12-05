@@ -183,6 +183,8 @@ pub struct Renderer {
     /// Reusable offscreen target for headless rendering (avoids allocating a
     /// full-resolution texture every frame).
     headless_target: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Whether per-chunk frustum culling is applied (toggle for benchmarks).
+    culling: bool,
 }
 
 /// Options for building a renderer.
@@ -403,6 +405,15 @@ impl Renderer {
             surface.configure(&device, &config);
         }
 
+        // 3 shader modules (chunk, outline, overlay) → 4 render pipelines
+        // (opaque chunk, transparent chunk, outline, overlay). Each
+        // create_render_pipeline is a synchronous shader compile.
+        tracing::info!(
+            shader_modules = 3,
+            render_pipelines = 4,
+            "renderer pipelines created"
+        );
+
         Renderer {
             device,
             queue,
@@ -436,7 +447,13 @@ impl Renderer {
             stats: RenderStats::default(),
             view_projection: glam::Mat4::IDENTITY,
             headless_target: None,
+            culling: false,
         }
+    }
+
+    /// Enables or disables per-chunk frustum culling (for benchmarks).
+    pub fn set_culling(&mut self, enabled: bool) {
+        self.culling = enabled;
     }
 
     /// Re-creates the surface configuration and depth/overlay targets.
@@ -807,7 +824,7 @@ impl Renderer {
             let bg = self.scene_bind_group();
             pass.set_bind_group(0, Some(bg), &[]);
             for buffers in self.chunks.values() {
-                if !frustum.intersects(&buffers.aabb) {
+                if self.culling && !frustum.intersects(&buffers.aabb) {
                     continue;
                 }
                 pass.set_vertex_buffer(0, buffers.vertices.slice(..));
@@ -831,7 +848,7 @@ impl Renderer {
                 if buffers.transparent_index_count == 0 {
                     continue;
                 }
-                if !frustum.intersects(&buffers.aabb) {
+                if self.culling && !frustum.intersects(&buffers.aabb) {
                     continue;
                 }
                 pass.set_vertex_buffer(0, buffers.transparent_vertices.slice(..));
@@ -1313,5 +1330,18 @@ mod tests {
         let uniform = CameraUniform::from_camera(&camera, 1.0, 2.0);
         let eye = Vec3::new(uniform.eye[0], uniform.eye[1], uniform.eye[2]);
         assert!((eye - camera.position).length() < 1e-6);
+    }
+
+    #[test]
+    fn frustum_keeps_boxes_in_front_and_culls_those_behind() {
+        // Camera at the origin looking down -Z.
+        let camera = Camera::new(Vec3::ZERO, 1.0);
+        let frustum = Frustum::from_view_projection(camera.view_projection());
+        // A box in front of the camera, near the view axis.
+        assert!(frustum.intersects(&[-1.0, -1.0, -10.0, 1.0, 1.0, -9.0]));
+        // A box behind the camera.
+        assert!(!frustum.intersects(&[-1.0, -1.0, 5.0, 1.0, 1.0, 6.0]));
+        // A box far off to the side, still in front but outside the frustum.
+        assert!(!frustum.intersects(&[100.0, 100.0, -10.0, 101.0, 101.0, -9.0]));
     }
 }

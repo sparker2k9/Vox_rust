@@ -100,6 +100,8 @@ fn main() {
     let mut frames = 120u32;
     let mut backend = None;
     let mut adapter_name = None;
+    let mut horizontal = false;
+    let mut cull = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -110,6 +112,8 @@ fn main() {
             "--frames" => frames = args.next().expect("value").parse().expect("number"),
             "--backend" => backend = args.next(),
             "--adapter" => adapter_name = args.next(),
+            "--horizontal" => horizontal = true,
+            "--cull" => cull = true,
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
@@ -198,8 +202,15 @@ fn main() {
     );
 
     // Render frames offscreen (no readback) and time them.
-    let mut camera = Camera::new(Vec3::new(8.0, -40.0, 8.0), WIDTH as f32 / HEIGHT as f32);
-    camera.pitch = -1.2;
+    let mut camera = if horizontal {
+        let mut camera = Camera::new(Vec3::new(8.0, -56.0, 4.0), WIDTH as f32 / HEIGHT as f32);
+        camera.pitch = 0.0;
+        camera
+    } else {
+        let mut camera = Camera::new(Vec3::new(8.0, -40.0, 8.0), WIDTH as f32 / HEIGHT as f32);
+        camera.pitch = -1.2;
+        camera
+    };
     let mut renderer = Renderer::new(
         device,
         queue,
@@ -212,6 +223,9 @@ fn main() {
             present_mode: wgpu::PresentMode::Fifo,
         },
     );
+    if cull {
+        renderer.set_culling(true);
+    }
     for ((cx, cz), mesh) in &meshes {
         renderer.upload_mesh((*cx, *cz), mesh);
     }

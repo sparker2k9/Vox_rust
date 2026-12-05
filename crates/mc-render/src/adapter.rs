@@ -123,6 +123,10 @@ fn dxgi_driver_info(name: &str) -> Option<String> {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // SAFETY: the DXGI calls below are the documented, non-destructive way to
+    // enumerate adapters; `CreateDXGIFactory1`/`EnumAdapters1`/`GetDesc1` only
+    // read adapter metadata and do not touch any caller memory. The whole
+    // function is `#[cfg(windows)]`, so other targets never compile it.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         let mut index = 0u32;
