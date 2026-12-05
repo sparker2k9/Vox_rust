@@ -256,6 +256,57 @@ impl App {
             })
             .unwrap_or(wgpu::PresentMode::Fifo);
         tracing::info!(supported = ?caps.present_modes, selected = ?present_mode, "present mode");
+
+        // Present the sky immediately so the window is not blank while the
+        // (slow, ~4 s) shader/pipeline compilation runs.
+        let sky_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width,
+            height,
+            present_mode,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+            color_space: wgpu::SurfaceColorSpace::Srgb,
+        };
+        surface.configure(&device, &sky_config);
+        if let wgpu::CurrentSurfaceTexture::Success(frame) = surface.get_current_texture() {
+            let view = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("sky frame"),
+                });
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("sky pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.55,
+                                g: 0.70,
+                                b: 1.0,
+                                a: 1.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            queue.submit([encoder.finish()]);
+            queue.present(frame);
+            tracing::info!("sky shown; compiling pipelines");
+        }
+
         let renderer = Renderer::new(
             device,
             queue,
