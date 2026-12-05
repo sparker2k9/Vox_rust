@@ -57,6 +57,8 @@ Options:
                          (default all compiled-in backends)
   --adapter <NAME>       Use the adapter whose name contains NAME
                          (case-insensitive; e.g. --adapter 'Intel UHD')
+  --present <MODE>       fifo (default), mailbox, or immediate
+  --bench-flight         Fly a scripted 30 s route, then print frame stats
   --minecraft-dir <DIR>  Path to the .minecraft directory
   --reports <DIR>        Data-generator reports directory
                          (default cache/data-generator/reports)
@@ -107,6 +109,18 @@ struct App {
     meshed_total: u64,
     app_start: Instant,
     first_frame_logged: bool,
+    present: Option<String>,
+    bench_flight: bool,
+    bench_start: Option<Instant>,
+    bench_done: bool,
+    frame_ms: Vec<f64>,
+    acc_input: f64,
+    acc_mesh: f64,
+    acc_overlay: f64,
+    acc_render: f64,
+    width: u32,
+    height: u32,
+    overlay_last: Option<Instant>,
 }
 
 impl App {
@@ -159,6 +173,18 @@ impl App {
             meshed_total: 0,
             app_start: Instant::now(),
             first_frame_logged: false,
+            present: args.present.clone(),
+            bench_flight: args.bench_flight,
+            bench_start: None,
+            bench_done: false,
+            frame_ms: Vec::new(),
+            acc_input: 0.0,
+            acc_mesh: 0.0,
+            acc_overlay: 0.0,
+            acc_render: 0.0,
+            width: args.width,
+            height: args.height,
+            overlay_last: None,
         }
     }
 
@@ -215,11 +241,21 @@ impl App {
             .find(|format| format.is_srgb())
             .or_else(|| caps.formats.first().copied())
             .ok_or("the drawing surface reports no supported formats")?;
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
-            wgpu::PresentMode::Fifo
-        } else {
-            caps.present_modes.first().copied().unwrap_or_default()
+        let requested = match self.present.as_deref() {
+            Some("mailbox") => Some(wgpu::PresentMode::Mailbox),
+            Some("immediate") => Some(wgpu::PresentMode::Immediate),
+            _ => Some(wgpu::PresentMode::Fifo),
         };
+        let present_mode = requested
+            .filter(|mode| caps.present_modes.contains(mode))
+            .or_else(|| {
+                if requested.is_some() {
+                    tracing::warn!(requested = ?requested, supported = ?caps.present_modes, "requested present mode is not supported; falling back");
+                }
+                caps.present_modes.first().copied()
+            })
+            .unwrap_or(wgpu::PresentMode::Fifo);
+        tracing::info!(supported = ?caps.present_modes, selected = ?present_mode, "present mode");
         let renderer = Renderer::new(
             device,
             queue,
@@ -549,15 +585,22 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return;
         }
+        let frame_start = Instant::now();
+        if self.bench_flight {
+            self.update_bench_flight();
+        }
         self.sync_camera();
 
         // Network events first: they decide what has to be meshed.
+        let t0 = Instant::now();
         let events: Vec<NetEvent> = self.events.try_iter().collect();
         for event in events {
             self.handle_net_event(event);
         }
+        let t1 = Instant::now();
         self.dispatch_meshes();
         self.upload_meshes();
+        let t2 = Instant::now();
 
         let outline = self.targeted_block().map(|hit| hit.block);
         let (triangles, draw_calls) = self
@@ -565,19 +608,46 @@ impl App {
             .as_ref()
             .map(|r| (r.stats.triangles, r.stats.draw_calls))
             .unwrap_or((0, 0));
-        let lines = self.overlay_lines(triangles, draw_calls);
-
-        let Some(renderer) = &mut self.renderer else {
-            return;
-        };
-        renderer.set_camera(&self.camera);
-        renderer.set_outline(outline);
-        if self.show_overlay {
-            renderer.prepare_overlay(&lines);
+        // Rebuild the overlay texture at most ~5 Hz: it reallocates a
+        // full-resolution RGBA buffer and re-uploads it every time.
+        let refresh_overlay = self
+            .overlay_last
+            .map(|t| t.elapsed() >= Duration::from_millis(200))
+            .unwrap_or(true);
+        let overlay_lines = if refresh_overlay {
+            Some(if self.show_overlay {
+                self.overlay_lines(triangles, draw_calls)
+            } else {
+                vec![" ".to_string()]
+            })
         } else {
-            renderer.prepare_overlay(&[" ".to_string()]);
+            None
+        };
+        let t3 = Instant::now();
+
+        {
+            let Some(renderer) = &mut self.renderer else {
+                return;
+            };
+            renderer.set_camera(&self.camera);
+            renderer.set_outline(outline);
+            if let Some(lines) = &overlay_lines {
+                renderer.prepare_overlay(lines);
+            }
+            renderer.render();
         }
-        renderer.render();
+        let t4 = Instant::now();
+        if overlay_lines.is_some() {
+            self.overlay_last = Some(Instant::now());
+        }
+
+        let ms = |a: Instant, b: Instant| b.saturating_duration_since(a).as_secs_f64() * 1000.0;
+        self.acc_input += ms(t0, t1);
+        self.acc_mesh += ms(t1, t2);
+        self.acc_overlay += ms(t2, t3);
+        self.acc_render += ms(t3, t4);
+        self.frame_ms.push(ms(frame_start, t4));
+
         if !self.first_frame_logged {
             self.first_frame_logged = true;
             tracing::info!(
@@ -585,6 +655,53 @@ impl App {
                 "first frame drawn"
             );
         }
+
+        if self.bench_flight && !self.bench_done {
+            if let Some(start) = self.bench_start {
+                if start.elapsed() >= Duration::from_secs(30) {
+                    self.print_bench();
+                    self.bench_done = true;
+                    std::process::exit(0);
+                }
+            }
+        }
+    }
+
+    /// Scripted circular flight for `--bench-flight`.
+    fn update_bench_flight(&mut self) {
+        let Some(start) = self.bench_start else {
+            return;
+        };
+        let t = start.elapsed().as_secs_f64();
+        let ang = t * 0.3;
+        let radius = 28.0;
+        self.player.position =
+            DVec3::new(8.0 + radius * ang.cos(), -48.0, 8.0 + radius * ang.sin());
+        self.player.yaw = ang.to_degrees() as f32;
+        self.player.pitch = -8.0;
+    }
+
+    fn print_bench(&self) {
+        let mut sorted = self.frame_ms.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        let percentile = |q: f64| sorted[((sorted.len() - 1) as f64 * q) as usize];
+        let frames = sorted.len().max(1) as f64;
+        let avg = |total: f64| total / frames;
+        tracing::info!(
+            frames = sorted.len(),
+            fps = frames / 30.0,
+            p50_ms = percentile(0.50),
+            p95_ms = percentile(0.95),
+            p99_ms = percentile(0.99),
+            "bench flight: frame time"
+        );
+        tracing::info!(
+            input_ms = avg(self.acc_input),
+            mesh_ms = avg(self.acc_mesh),
+            overlay_ms = avg(self.acc_overlay),
+            render_ms = avg(self.acc_render),
+            "bench flight: cpu breakdown per frame (ms)"
+        );
     }
 
     /// Advances the fixed-rate ticker by the elapsed time.
@@ -645,7 +762,7 @@ impl ApplicationHandler for App {
         }
         let attributes = Window::default_attributes()
             .with_title("Horizon 26.3")
-            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_inner_size(LogicalSize::new(f64::from(self.width), f64::from(self.height)))
             .with_resizable(true);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -663,6 +780,9 @@ impl ApplicationHandler for App {
         }
         self.window = Some(window);
         self.last_frame = Instant::now();
+        if self.bench_flight {
+            self.bench_start = Some(Instant::now());
+        }
         self.request_lock();
         // Adopt any chunks that arrived while the window/renderer were being
         // created, so the first frame has geometry and the queued network
@@ -799,6 +919,10 @@ struct Args {
     fov: f32,
     backend: Option<String>,
     adapter: Option<String>,
+    present: Option<String>,
+    bench_flight: bool,
+    width: u32,
+    height: u32,
     minecraft_dir: Option<PathBuf>,
     reports: Option<PathBuf>,
     version_id: String,
@@ -813,6 +937,10 @@ impl Default for Args {
             fov: 70.0,
             backend: None,
             adapter: None,
+            present: None,
+            bench_flight: false,
+            width: 1280,
+            height: 720,
             minecraft_dir: None,
             reports: None,
             version_id: "26.3".to_string(),
@@ -854,6 +982,16 @@ impl Args {
                 "--version-id" => parsed.version_id = value()?,
                 "--backend" => parsed.backend = Some(value()?),
                 "--adapter" => parsed.adapter = Some(value()?),
+                "--present" => {
+                    let raw = value()?.to_ascii_lowercase();
+                    if !matches!(raw.as_str(), "fifo" | "mailbox" | "immediate") {
+                        return Err("--present must be fifo, mailbox, or immediate".to_string());
+                    }
+                    parsed.present = Some(raw);
+                }
+                "--bench-flight" => parsed.bench_flight = true,
+                "--width" => parsed.width = value()?.parse().map_err(|_| "--width must be a number")?,
+                "--height" => parsed.height = value()?.parse().map_err(|_| "--height must be a number")?,
                 "--help" | "-h" => {
                     print!("{USAGE}");
                     std::process::exit(0);
