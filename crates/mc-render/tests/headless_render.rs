@@ -134,8 +134,16 @@ fn culling_matches_no_culling_from_four_directions() {
         let off = render_with(&atlas, &mesh, &camera, false);
         let on = render_with(&atlas, &mesh, &camera, true);
         let mut differing = 0usize;
-        for (a, b) in off.as_chunks::<4>().0.iter().zip(on.as_chunks::<4>().0.iter()) {
-            let max = (0..4).map(|c| (i32::from(a[c]) - i32::from(b[c])).abs()).max().unwrap();
+        for (a, b) in off
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(on.as_chunks::<4>().0.iter())
+        {
+            let max = (0..4)
+                .map(|c| (i32::from(a[c]) - i32::from(b[c])).abs())
+                .max()
+                .unwrap();
             if max > 2 {
                 differing += 1;
             }

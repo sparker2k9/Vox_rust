@@ -1354,7 +1354,10 @@ mod tests {
             let mut camera = Camera::new(Vec3::new(8.0, -56.0, 8.0), 16.0 / 9.0);
             camera.yaw = yaw.to_radians();
             let frustum = Frustum::from_view_projection(camera.view_projection());
-            assert!(frustum.intersects(&own), "yaw {yaw} culled the camera's chunk");
+            assert!(
+                frustum.intersects(&own),
+                "yaw {yaw} culled the camera's chunk"
+            );
         }
     }
 

@@ -201,7 +201,10 @@ impl App {
         let surface = instance
             .create_surface(Arc::clone(&window))
             .map_err(|e| format!("cannot create a drawing surface: {e}"))?;
-        tracing::info!(elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0, "surface created");
+        tracing::info!(
+            elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0,
+            "surface created"
+        );
         let selection = match &self.adapter {
             Some(name) => mc_render::adapter::Selection::ByName(name.clone()),
             None => mc_render::adapter::Selection::PreferHardware,
@@ -232,7 +235,10 @@ impl App {
             trace: wgpu::Trace::Off,
         }))
         .map_err(|e| format!("cannot create a GPU device: {e}"))?;
-        tracing::info!(elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0, "GPU device created");
+        tracing::info!(
+            elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0,
+            "GPU device created"
+        );
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -275,10 +281,9 @@ impl App {
             let view = frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            let mut encoder =
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("sky frame"),
-                });
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sky frame"),
+            });
             {
                 let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("sky pass"),
@@ -813,7 +818,10 @@ impl ApplicationHandler for App {
         }
         let attributes = Window::default_attributes()
             .with_title("Horizon 26.3")
-            .with_inner_size(LogicalSize::new(f64::from(self.width), f64::from(self.height)))
+            .with_inner_size(LogicalSize::new(
+                f64::from(self.width),
+                f64::from(self.height),
+            ))
             .with_resizable(true);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -1041,8 +1049,12 @@ impl Args {
                     parsed.present = Some(raw);
                 }
                 "--bench-flight" => parsed.bench_flight = true,
-                "--width" => parsed.width = value()?.parse().map_err(|_| "--width must be a number")?,
-                "--height" => parsed.height = value()?.parse().map_err(|_| "--height must be a number")?,
+                "--width" => {
+                    parsed.width = value()?.parse().map_err(|_| "--width must be a number")?
+                }
+                "--height" => {
+                    parsed.height = value()?.parse().map_err(|_| "--height must be a number")?
+                }
                 "--help" | "-h" => {
                     print!("{USAGE}");
                     std::process::exit(0);

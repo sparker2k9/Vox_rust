@@ -238,10 +238,7 @@ mod tests {
         let after_right = player.yaw;
         assert!(after_right < 0.0, "mouse right must decrease yaw");
         player.look(-100.0, 0.0);
-        assert!(
-            player.yaw > after_right,
-            "mouse left must increase yaw"
-        );
+        assert!(player.yaw > after_right, "mouse left must increase yaw");
     }
 
     #[test]

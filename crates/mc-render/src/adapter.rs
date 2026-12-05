@@ -106,9 +106,8 @@ pub fn enumerate(
 fn driver_info(report: &AdapterReport) -> Option<String> {
     #[cfg(windows)]
     {
-        dxgi_driver_info(&report.name).or_else(|| {
-            Some(format!("{} ({:?})", report.name, report.backend))
-        })
+        dxgi_driver_info(&report.name)
+            .or_else(|| Some(format!("{} ({:?})", report.name, report.backend)))
     }
     #[cfg(not(windows))]
     {

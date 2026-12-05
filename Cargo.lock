@@ -812,6 +812,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-model"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "mc-data",
+ "mc-protocol",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "mc-nbt"
 version = "0.1.0"
 dependencies = [

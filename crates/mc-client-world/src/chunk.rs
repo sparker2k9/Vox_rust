@@ -466,7 +466,11 @@ enum SkipItem {
     /// A compound whose remaining entries still need skipping.
     Compound(u32),
     /// A list with `remaining` elements of `elem` left to skip.
-    ListRepeat { elem: u8, remaining: i32, depth: u32 },
+    ListRepeat {
+        elem: u8,
+        remaining: i32,
+        depth: u32,
+    },
 }
 
 /// Skips the payload of a tag whose type byte has already been consumed.

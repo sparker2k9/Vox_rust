@@ -202,7 +202,7 @@ fn main() {
     );
 
     // Render frames offscreen (no readback) and time them.
-    let mut camera = if horizontal {
+    let camera = if horizontal {
         let mut camera = Camera::new(Vec3::new(8.0, -56.0, 4.0), WIDTH as f32 / HEIGHT as f32);
         camera.pitch = 0.0;
         camera
