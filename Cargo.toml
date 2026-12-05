@@ -12,6 +12,7 @@ members = [
     "crates/mc-client-world",
     "crates/mc-render",
     "crates/mc-client",
+    "crates/mc-model",
     "tests/horizon-tests",
 ]
 
