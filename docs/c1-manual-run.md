@@ -131,3 +131,24 @@ The golden test creates `crates/mc-render/tests/golden/headless_scene.png` on
 the first run (review and commit it); later runs compare against it with a
 per-pixel tolerance. `bind_group_order` and `windowed_render` prove the
 `view_proj` fix on the headless and real-window paths.
+## Performance and benchmark flags
+
+Client (`horizon-client`):
+
+* `--present fifo|mailbox|immediate` — swap-chain present mode (default
+  `fifo`). The supported modes are logged at startup
+  (`present mode supported=[...] selected=...`). `immediate` removes the
+  vsync wait (tearing); `fifo` caps at the refresh rate.
+* `--bench-flight` — fly a scripted 30 s circular route at the chosen
+  view distance, then print frame time p50/p95/p99, FPS, and a per-frame CPU
+  breakdown (input/network, mesh, overlay, render). Also accepts
+  `--width`/`--height` (default 1280×720).
+* `--width`/`--height` — window size (default 1280×720).
+
+Bench (`cargo run --release -p mc-render --bin bench`):
+
+* `--horizontal` — use a horizontal camera inside the loaded field (for
+  frustum-culling checks) instead of the default downward view.
+* `--cull` — enable per-chunk frustum culling (on by default in the client;
+  the bench defaults to off so you can compare). With `--horizontal`, culling
+  on draws ~98 of 289 chunks at rd 8 vs 289 with it off.
