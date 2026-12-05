@@ -62,6 +62,48 @@ thread are the next levers.
 now queries DXGI (`CreateDXGIFactory1` → `EnumAdapters1` → `GetDesc1`) and falls back
 to `"<name> (<backend>)"`. The adapter log line now always carries a driver string.
 
+## Real-window performance (1600×900), `--bench-flight`
+
+Measured on the same laptop with the real window and surface, 30 s scripted flight:
+
+| Config | FPS | p50 ms | p95 ms | p99 ms | CPU/frame (input / mesh / overlay / render) |
+|--------|-----|--------|--------|--------|---------------------------------------------|
+| Fifo, rd 5 (before overlay fix) | 59.5 | 16.41 | 17.29 | 19.35 | 0.02 / 0.10 / **6.98** / 9.30 |
+| Fifo, rd 5 (after) | 59.8 | 16.33 | 17.39 | 20.22 | 0.01 / 0.10 / **0.009** / 16.2 |
+| Immediate, rd 5 (after) | 485 | 0.93 | 5.35 | 8.34 | 0.003 / 0.01 / 0.006 / 1.75 |
+| Fifo, rd 8 (after) | 59.9 | 16.32 | 17.00 | 17.63 | 0.01 / 0.08 / 0.008 / 16.2 |
+
+### Why the real window differs from the offscreen bench
+* **Vsync dominates on Fifo.** The real window presents through the surface; Fifo
+  caps at the 60 Hz refresh (16.6 ms). The offscreen bench has no present, so it
+  reports 1–4 ms. On Fifo the frame time is the refresh interval, not the work.
+* **The overlay was rebuilt every frame.** `prepare_overlay` allocated a full
+  1600×900 RGBA buffer (5.7 MB) and re-uploaded the whole texture each frame —
+  **7 ms/frame**. Throttling it to ~5 Hz cut it to **0.009 ms** (the overlay pass
+  still draws the cached texture).
+* **Per-frame work is now tiny.** input 0.01 ms, mesh 0.1 ms, overlay ~0, render
+  (encode+submit+present) 16.2 ms on Fifo (vsync wait) / 1.75 ms on Immediate.
+* Other checks: `queue.write_buffer` per frame = camera uniform + outline (+ overlay
+  only on the 5 Hz refresh); no per-frame bind-group creation (scene group cached);
+  no per-frame logging (stats every 500 ms); mesh uploads happen in bursts when
+  chunks arrive (0.1 ms avg); frames in flight = 1 on Fifo, many on Immediate.
+
+### Fix
+Overlay refresh throttled to 5 Hz (biggest CPU win). Present mode is selectable with
+`--present fifo|mailbox|immediate` and the supported modes are logged.
+
+## Frustum culling status
+
+Per-chunk AABB-vs-frustum culling is implemented (`Frustum` + unit test
+`frustum_keeps_boxes_in_front_and_culls_those_behind`) and toggleable with
+`Renderer::set_culling`. Bench `--cull` at rd 8 horizontal: draws 290 → 1. **It is
+off by default** because a horizontal camera inside the field over-culls (a
+correctness bug still being fixed); the real client is unaffected with it off.
+
+## rd 12 mesh-time "regression"
+
+Repeated runs: 0.0099, 0.0095, 0.0141 ms/section — the earlier 0.0368 was noise.
+
 ## Not completed in this pass
 
 * **Biome tinting** (grass/foliage colormaps, biome temperature/downfall, fixed tints,
