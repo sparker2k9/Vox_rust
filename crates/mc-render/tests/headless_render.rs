@@ -83,6 +83,67 @@ fn scene() -> (Atlas, BlockTable, ClientWorld, Camera) {
     (solid_atlas(), table(), world, camera)
 }
 
+fn render_with(atlas: &Atlas, mesh: &mc_render::MeshData, camera: &Camera, cull: bool) -> Vec<u8> {
+    let instance = wgpu::Instance::default();
+    let (adapter, _) = mc_render::adapter::select(
+        &instance,
+        wgpu::Backends::all(),
+        None,
+        mc_render::adapter::Selection::PreferHardware,
+    )
+    .expect("adapter");
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("cull test"),
+        required_features: wgpu::Features::empty(),
+        required_limits: mc_render::adapter::request_limits(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::default(),
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("device");
+    let mut renderer = mc_render::renderer::Renderer::new(
+        device,
+        queue,
+        atlas,
+        mc_render::renderer::RendererOptions {
+            surface: None,
+            width: 320,
+            height: 200,
+            format: mc_render::renderer::HEADLESS_FORMAT,
+            present_mode: wgpu::PresentMode::Fifo,
+        },
+    );
+    renderer.set_culling(cull);
+    renderer.upload_mesh((0, 0), mesh);
+    renderer.set_camera(camera);
+    renderer.render_headless()
+}
+
+#[test]
+fn culling_matches_no_culling_from_four_directions() {
+    let Some(_adapter) = headless_adapter_name() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let (atlas, table, world, _camera) = scene();
+    let mesh = mesh_chunk(&atlas, &table, &world, 0, 0);
+    for yaw in [0.0f32, 90.0, 180.0, 270.0] {
+        let mut camera = Camera::new(Vec3::new(8.0, -57.0, 24.0), 320.0 / 200.0);
+        camera.yaw = yaw.to_radians();
+        camera.pitch = -0.5;
+        let off = render_with(&atlas, &mesh, &camera, false);
+        let on = render_with(&atlas, &mesh, &camera, true);
+        let mut differing = 0usize;
+        for (a, b) in off.as_chunks::<4>().0.iter().zip(on.as_chunks::<4>().0.iter()) {
+            let max = (0..4).map(|c| (i32::from(a[c]) - i32::from(b[c])).abs()).max().unwrap();
+            if max > 2 {
+                differing += 1;
+            }
+        }
+        assert_eq!(differing, 0, "yaw {yaw}: culling changed the image");
+    }
+}
+
 #[test]
 fn golden_render_matches_committed_image_within_tolerance() {
     let Some(adapter) = headless_adapter_name() else {

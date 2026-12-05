@@ -447,7 +447,7 @@ impl Renderer {
             stats: RenderStats::default(),
             view_projection: glam::Mat4::IDENTITY,
             headless_target: None,
-            culling: false,
+            culling: true,
         }
     }
 
@@ -518,7 +518,7 @@ impl Renderer {
                 &mesh.transparent_indices,
             ),
             transparent_index_count: mesh.transparent_indices.len() as u32,
-            aabb: mesh_aabb(mesh),
+            aabb: world_aabb(key, mesh),
         };
         self.chunks.insert(key, buffers);
     }
@@ -949,6 +949,19 @@ pub fn headless_render(
     Ok(renderer.render_headless())
 }
 
+/// World-space AABB for a chunk: the mesh is chunk-local, so offset by the
+/// chunk key (16 blocks per chunk) before culling.
+fn world_aabb(key: (i32, i32), mesh: &MeshData) -> [f32; 6] {
+    let mut aabb = mesh_aabb(mesh);
+    let ox = key.0 as f32 * 16.0;
+    let oz = key.1 as f32 * 16.0;
+    aabb[0] += ox;
+    aabb[3] += ox;
+    aabb[2] += oz;
+    aabb[5] += oz;
+    aabb
+}
+
 fn mesh_aabb(mesh: &MeshData) -> [f32; 6] {
     let mut min = [f32::MAX; 3];
     let mut max = [f32::MIN; 3];
@@ -1330,6 +1343,44 @@ mod tests {
         let uniform = CameraUniform::from_camera(&camera, 1.0, 2.0);
         let eye = Vec3::new(uniform.eye[0], uniform.eye[1], uniform.eye[2]);
         assert!((eye - camera.position).length() < 1e-6);
+    }
+
+    #[test]
+    fn camera_inside_a_chunk_keeps_it_looking_along_each_axis() {
+        // Camera standing in chunk (0,0), above the surface, looking along
+        // each of the four horizontal axes. Its own chunk must never cull.
+        let own = [0.0, -64.0, 0.0, 16.0, -59.0, 16.0];
+        for yaw in [0.0f32, 90.0, 180.0, 270.0] {
+            let mut camera = Camera::new(Vec3::new(8.0, -56.0, 8.0), 16.0 / 9.0);
+            camera.yaw = yaw.to_radians();
+            let frustum = Frustum::from_view_projection(camera.view_projection());
+            assert!(frustum.intersects(&own), "yaw {yaw} culled the camera's chunk");
+        }
+    }
+
+    #[test]
+    fn box_straddling_the_near_plane_intersects() {
+        let camera = Camera::new(Vec3::ZERO, 1.0);
+        let frustum = Frustum::from_view_projection(camera.view_projection());
+        // A box that crosses the near plane (near = 0.05).
+        assert!(frustum.intersects(&[-1.0, -1.0, -0.06, 1.0, 1.0, -0.04]));
+    }
+
+    #[test]
+    fn box_behind_the_camera_is_culled() {
+        let camera = Camera::new(Vec3::ZERO, 1.0);
+        let frustum = Frustum::from_view_projection(camera.view_projection());
+        assert!(!frustum.intersects(&[-1.0, -1.0, 5.0, 1.0, 1.0, 6.0]));
+    }
+
+    #[test]
+    fn box_at_the_far_plane_intersects() {
+        let camera = Camera::new(Vec3::ZERO, 1.0);
+        let frustum = Frustum::from_view_projection(camera.view_projection());
+        // A box just inside the far plane (far = 512 in camera.rs).
+        assert!(frustum.intersects(&[-1.0, -1.0, -511.0, 1.0, 1.0, -510.0]));
+        // A box entirely beyond the far plane is culled.
+        assert!(!frustum.intersects(&[-1.0, -1.0, -514.0, 1.0, 1.0, -513.0]));
     }
 
     #[test]
